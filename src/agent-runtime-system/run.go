@@ -326,22 +326,30 @@ func recordAssistantOutput(record *runRecord, modelResponse types.ModelResponse)
 	return true
 }
 
-// finishConversationTurn 在模型不再发起工具调用时收口本轮：先回灌异步结果，无待处理事项则完成运行。
+// finishConversationTurn 在模型不再发起工具调用时收口本轮：
+// 在安全点先回灌异步工具结果、再整批消费插话队列；若两者均无待处理事项，
+// 则原子校验队列仍空后落定完成终态（期间有新插话入队则拦截完成继续下一轮）。
 func (s *system) finishConversationTurn(ctx context.Context, record *runRecord, contextSession *types.Session) (bool, bool, error) {
-	flushed, err := s.flushAsyncToolResults(ctx, record, contextSession)
-	if err != nil {
-		return s.settleRunFailureOrRetry(record, err)
+	for {
+		if s.drainRunInbox(record) || ctx.Err() != nil {
+			return s.settleRunCancel(record)
+		}
+		progressed, err := s.drainTurnSafePoint(ctx, record, contextSession)
+		if err != nil {
+			return s.settleRunFailureOrRetry(record, err)
+		}
+		if progressed {
+			return false, false, nil
+		}
+		if s.tryCompleteRun(context.Background(), record, record.session) {
+			return true, false, nil
+		}
 	}
-	if flushed {
-		return false, false, nil
-	}
-	s.completeRun(context.Background(), record, record.session)
-	return true, false, nil
 }
 
 // runToolTurn 执行本轮工具意图，并把回复锚点重新对齐到会话末条。
-// 工具批可能在等待期间就地回灌过异步结果，锚点统一取会话当前末条，
-// 让紧随其后的模型回复接在最新事实上。
+// 本轮工具全部完成后在回合安全点依次回灌就绪异步结果与整批用户插话，
+// 确保下一轮模型同时看到最新工具产出与最新用户插话。
 func (s *system) runToolTurn(ctx context.Context, record *runRecord, contextSession *types.Session, intents []types.ToolIntent) (bool, bool, error) {
 	if _, err := s.handleToolIntents(ctx, record, contextSession, intents); err != nil {
 		if ctx.Err() != nil {
@@ -361,6 +369,12 @@ func (s *system) runToolTurn(ctx context.Context, record *runRecord, contextSess
 		return s.settleRunCancel(record)
 	}
 	if err := s.saveRunSession(ctx, record, types.RunStatusRunning); err != nil {
+		return s.settleRunFailureOrRetry(record, err)
+	}
+	if s.drainRunInbox(record) || ctx.Err() != nil {
+		return s.settleRunCancel(record)
+	}
+	if _, err := s.drainTurnSafePoint(ctx, record, contextSession); err != nil {
 		return s.settleRunFailureOrRetry(record, err)
 	}
 	return false, false, nil
@@ -641,15 +655,18 @@ func upsertSessionMessage(session types.Session, message types.Message) types.Se
 	return appendMessage(session, message)
 }
 
-func (s *system) completeRun(ctx context.Context, record *runRecord, session types.Session) {
-	defer s.finalizeRun(record)
-	s.settleRunTerminal(record, runTerminalIntent{status: types.RunStatusCompleted}, func() (string, *types.ErrorPayload) {
+func (s *system) tryCompleteRun(ctx context.Context, record *runRecord, session types.Session) bool {
+	if !s.settleRunTerminalWithOptions(record, runTerminalIntent{status: types.RunStatusCompleted, requireEmptyInterjections: true}, func() (string, *types.ErrorPayload) {
 		if err := s.saveRunSession(ctx, record, types.RunStatusCompleted); err != nil {
 			return runFailureFromError(err, "save session failed: "+err.Error())
 		}
 		s.publishAssistantMessageUpdate(record)
 		return "", nil
-	})
+	}) {
+		return false
+	}
+	s.finalizeRun(record)
+	return true
 }
 
 func (s *system) failRun(ctx context.Context, record *runRecord, session types.Session, err error) {
@@ -721,9 +738,10 @@ func terminalRunEventType(status types.RunStatus) string {
 // runTerminalIntent 是运行终态的意图：状态在收尾前先定案，终态事件名由该状态唯一派生，
 // 调用方不得自行指定事件名。
 type runTerminalIntent struct {
-	status  types.RunStatus
-	reason  string
-	payload *types.ErrorPayload
+	status                    types.RunStatus
+	reason                    string
+	payload                   *types.ErrorPayload
+	requireEmptyInterjections bool
 }
 
 // settleRunTerminal 是运行终态的唯一收口权威：以「运行仍处于活动态」为认领闸门做一次性认领，
@@ -731,25 +749,46 @@ type runTerminalIntent struct {
 // 静默吸收，绝不发布第二条终态事件。终态意图在收尾前先定案，收尾落盘失败不改变已定终态，
 // 失败原因随终态事件携带。认领成功后终态事件必达：即便收尾途中崩溃，也在展开时补发这一条。
 func (s *system) settleRunTerminal(record *runRecord, intent runTerminalIntent, wrapUp func() (string, *types.ErrorPayload)) {
+	s.settleRunTerminalWithOptions(record, intent, wrapUp)
+}
+
+// settleRunTerminalWithOptions 在 s.mu 下原子认领终态：
+// - 若 intent.requireEmptyInterjections 为真且队列非空，放弃认领并返回 false，交由安全点消费新插话；
+// - 若进入取消或失败终态，同锁清空全部未消费插话并随事件退回，绝不残留幽灵队列。
+func (s *system) settleRunTerminalWithOptions(record *runRecord, intent runTerminalIntent, wrapUp func() (string, *types.ErrorPayload)) bool {
 	if record == nil {
-		return
+		return true
 	}
+	now := nowUTC()
 	s.mu.Lock()
 	if !isActiveRunStatus(record.state.Status) {
 		s.mu.Unlock()
-		return
+		return true
+	}
+	if intent.requireEmptyInterjections && len(record.interjections) > 0 {
+		s.mu.Unlock()
+		return false
 	}
 	record.state.Status = intent.status
 	record.state.Reason = intent.reason
 	record.state.Retry = nil
 	record.state.Error = cloneErrorPayload(intent.payload)
-	record.state.UpdatedAt = nowUTC()
+	record.state.UpdatedAt = now
+	var returnedUpdate *types.RunInterjectionQueueUpdate
+	if intent.status == types.RunStatusCancelled || intent.status == types.RunStatusFailed {
+		returnedUpdate = drainReturnedInterjectionsLocked(record, intent.status, now)
+	}
+	source := eventSourceFromRecord(record)
 	s.mu.Unlock()
 	// 认领一旦成功，这条终态事件就由本调用者负责发出：收尾正常返回则带最终状态发出，
 	// 收尾途中崩溃也在栈展开时补发，保证同一条运行恰好一条终态事件。
+	// 若有被退回的未消费插话，先广播退回事件再广播终态事件，便于订阅方在收口前无损回填草稿。
 	defer func() {
+		if returnedUpdate != nil {
+			s.publish(source, types.RunEventTypeInterjectionQueueUpdated, *returnedUpdate)
+		}
 		state, _ := s.getRunState(record.runID)
-		s.publish(eventSourceFromRecord(record), terminalRunEventType(intent.status), state)
+		s.publish(source, terminalRunEventType(intent.status), state)
 	}()
 	if wrapUp != nil {
 		if reason, payload := wrapUp(); reason != "" || payload != nil {
@@ -760,6 +799,7 @@ func (s *system) settleRunTerminal(record *runRecord, intent runTerminalIntent, 
 			s.mu.Unlock()
 		}
 	}
+	return true
 }
 
 // terminalRunRetention 是运行进入终态后的内存保留窗口：

@@ -61,6 +61,76 @@ func (s *system) handleCancelRun(w http.ResponseWriter, r *http.Request) {
 	writeNoContent(w)
 }
 
+func (s *system) handleListRunInterjections(w http.ResponseWriter, r *http.Request) {
+	runID, err := pathValue(r, "runID")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	snapshot, err := s.runtime.ListRunInterjections(r.Context(), runID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, snapshot)
+}
+
+func (s *system) handleEnqueueRunInterjection(w http.ResponseWriter, r *http.Request) {
+	runID, err := pathValue(r, "runID")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	request, err := decodeJSON[types.RunInterjectionRequest](r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := validateRunInterjectionRequest(request); err != nil {
+		writeError(w, err)
+		return
+	}
+	result, err := s.runtime.EnqueueRunInterjection(r.Context(), runID, request)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeData(w, http.StatusCreated, result)
+}
+
+func (s *system) handleRemoveRunInterjection(w http.ResponseWriter, r *http.Request) {
+	runID, err := pathValue(r, "runID")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	interjectionID, err := pathValue(r, "interjectionID")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	result, err := s.runtime.RemoveRunInterjection(r.Context(), runID, interjectionID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, result)
+}
+
+func (s *system) handleClearRunInterjections(w http.ResponseWriter, r *http.Request) {
+	runID, err := pathValue(r, "runID")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	result, err := s.runtime.ClearRunInterjections(r.Context(), runID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, result)
+}
+
 func (s *system) handleListAsyncToolTasks(w http.ResponseWriter, r *http.Request) {
 	values := r.URL.Query()
 	query := types.AsyncToolTaskQuery{

@@ -16,6 +16,10 @@ type System interface {
 	CancelRun(ctx context.Context, runID string) error
 	GetRun(ctx context.Context, runID string) (types.RunState, error)
 	ListActiveRuns(ctx context.Context) ([]types.RunState, error)
+	EnqueueRunInterjection(ctx context.Context, runID string, request types.RunInterjectionRequest) (types.RunInterjectionMutationResult, error)
+	ListRunInterjections(ctx context.Context, runID string) (types.RunInterjectionQueueSnapshot, error)
+	RemoveRunInterjection(ctx context.Context, runID string, interjectionID string) (types.RunInterjectionMutationResult, error)
+	ClearRunInterjections(ctx context.Context, runID string) (types.RunInterjectionMutationResult, error)
 	ListAsyncToolTasks(ctx context.Context, query types.AsyncToolTaskQuery) ([]types.AsyncToolTask, error)
 	Subscribe(ctx context.Context) (<-chan types.RunEvent, func(), error)
 	LoadConversationImageConfig(ctx context.Context) (types.ConversationImageConfig, error)
@@ -149,7 +153,11 @@ type runRecord struct {
 	// liveOwnedMessageIDs 由 s.mu 保护，登记本运行已准备落盘的自有消息标识，
 	// 直到 finalizeRun 才释放；供崩溃恢复的起跑前兜底避开并发活跃运行正在推进的消息。
 	liveOwnedMessageIDs map[string]struct{}
-	inbox               chan runEvent
+	// interjections 与 interjectionRevision 由 s.mu 保护，与 record.state.Status 同锁，
+	// 保证「入队判定运行仍活跃」与「安全点消费 / 终态收口」原子串行化。
+	interjections        []queuedInterjection
+	interjectionRevision uint64
+	inbox                chan runEvent
 }
 
 func NewSystem(_ Config, storage StorageSystem, roles RoleSystem, providers ProviderSystem, tools ToolSystem, placeholders PlaceholderSystem) (System, error) {

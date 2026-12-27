@@ -60,6 +60,10 @@ func (s *system) registerRoutes() {
 	s.mux.HandleFunc("GET /api/runs", s.authWrap(s.handleListActiveRuns))
 	s.mux.HandleFunc("GET /api/runs/{runID}", s.authWrap(s.handleGetRun))
 	s.mux.HandleFunc("POST /api/runs/{runID}/cancel", s.authWrap(s.handleCancelRun))
+	s.mux.HandleFunc("GET /api/runs/{runID}/interjections", s.authWrap(s.handleListRunInterjections))
+	s.mux.HandleFunc("POST /api/runs/{runID}/interjections", s.authWrap(s.handleEnqueueRunInterjection))
+	s.mux.HandleFunc("DELETE /api/runs/{runID}/interjections", s.authWrap(s.handleClearRunInterjections))
+	s.mux.HandleFunc("DELETE /api/runs/{runID}/interjections/{interjectionID}", s.authWrap(s.handleRemoveRunInterjection))
 	s.mux.HandleFunc("GET /api/async-tool-tasks", s.authWrap(s.handleListAsyncToolTasks))
 	s.mux.HandleFunc("POST /api/tool-confirmations", s.authWrap(s.handleToolConfirmation))
 

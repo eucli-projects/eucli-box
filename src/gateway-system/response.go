@@ -70,7 +70,9 @@ func statusForCode(code string) int {
 		return http.StatusBadRequest
 	case hasSuffix(code, "not_found"):
 		return http.StatusNotFound
-	case hasSuffix(code, "incompatible_client"):
+	case hasSuffix(code, "incompatible_client"),
+		hasSuffix(code, "run_not_active"),
+		hasSuffix(code, "interjection_unsupported"):
 		return http.StatusConflict
 	case hasSuffix(code, "forbidden"):
 		return http.StatusForbidden
