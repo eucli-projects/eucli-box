@@ -145,22 +145,22 @@ type ArtifactInstallationList struct {
 // ArtifactReleaseCandidate 是某个发布物在某个来源下的可用候选事实，
 // 以及它与已装事实比对后的结论；不携带任何快照状态。
 type ArtifactReleaseCandidate struct {
-	Artifact          ReleaseArtifactIdentity   `json:"artifact"`
-	Source            ReleaseSourceRef          `json:"source"`
-	Installed         bool                      `json:"installed"`
-	CurrentVersion    string                    `json:"currentVersion,omitempty"`
-	LatestVersion     string                    `json:"latestVersion,omitempty"`
-	Status            string                    `json:"status"`
-	PublishedAt       time.Time                 `json:"publishedAt,omitempty"`
-	UpdateAvailable   bool                      `json:"updateAvailable"`
-	ReleaseURL        string                    `json:"releaseUrl,omitempty"`
-	ReleaseNotes      string                    `json:"releaseNotes,omitempty"`
-	DownloadSize      int64                     `json:"downloadSize,omitempty"`
+	Artifact             ReleaseArtifactIdentity   `json:"artifact"`
+	Source               ReleaseSourceRef          `json:"source"`
+	Installed            bool                      `json:"installed"`
+	CurrentVersion       string                    `json:"currentVersion,omitempty"`
+	LatestVersion        string                    `json:"latestVersion,omitempty"`
+	Status               string                    `json:"status"`
+	PublishedAt          time.Time                 `json:"publishedAt,omitempty"`
+	UpdateAvailable      bool                      `json:"updateAvailable"`
+	ReleaseURL           string                    `json:"releaseUrl,omitempty"`
+	ReleaseNotes         string                    `json:"releaseNotes,omitempty"`
+	DownloadSize         int64                     `json:"downloadSize,omitempty"`
 	Compatibility        *CompatibilityStatus      `json:"compatibility,omitempty"`
 	Capabilities         []ToolCapability          `json:"capabilities,omitempty"`
 	CapabilitiesDeclared bool                      `json:"capabilitiesDeclared,omitempty"`
 	AffectedArtifacts    []ReleaseArtifactIdentity `json:"affectedArtifacts,omitempty"`
-	FailureReason     string                    `json:"failureReason,omitempty"`
+	FailureReason        string                    `json:"failureReason,omitempty"`
 }
 
 // ArtifactCandidateList 是某个分类在某个来源下的候选完整清单：
@@ -257,24 +257,24 @@ const (
 
 // 固定错误码：工具和插件后台、网关、客户端统一使用，不得各自造同义名称。
 const (
-	ArtifactErrorNotInstalled        = "ARTIFACT_NOT_INSTALLED"
-	ArtifactErrorReleaseUnavailable  = "ARTIFACT_RELEASE_UNAVAILABLE"
-	ArtifactErrorCandidateMismatch   = "ARTIFACT_CANDIDATE_MISMATCH"
-	ArtifactErrorCompatibility       = "ARTIFACT_COMPATIBILITY_FAILED"
-	ArtifactErrorDownloadFailed      = "ARTIFACT_DOWNLOAD_FAILED"
-	ArtifactErrorManifestInvalid     = "ARTIFACT_MANIFEST_INVALID"
-	ArtifactErrorPackageInvalid      = "ARTIFACT_PACKAGE_INVALID"
-	ArtifactErrorPathInvalid         = "ARTIFACT_PATH_INVALID"
+	ArtifactErrorNotInstalled         = "ARTIFACT_NOT_INSTALLED"
+	ArtifactErrorReleaseUnavailable   = "ARTIFACT_RELEASE_UNAVAILABLE"
+	ArtifactErrorCandidateMismatch    = "ARTIFACT_CANDIDATE_MISMATCH"
+	ArtifactErrorCompatibility        = "ARTIFACT_COMPATIBILITY_FAILED"
+	ArtifactErrorDownloadFailed       = "ARTIFACT_DOWNLOAD_FAILED"
+	ArtifactErrorManifestInvalid      = "ARTIFACT_MANIFEST_INVALID"
+	ArtifactErrorPackageInvalid       = "ARTIFACT_PACKAGE_INVALID"
+	ArtifactErrorPathInvalid          = "ARTIFACT_PATH_INVALID"
 	ArtifactErrorToolActive           = "TOOL_ACTIVE"
 	ArtifactErrorPluginActive         = "PLUGIN_ACTIVE"
 	ArtifactErrorProviderPluginActive = "PROVIDER_PLUGIN_ACTIVE"
-	ArtifactErrorUpdateInProgress    = "ARTIFACT_UPDATE_IN_PROGRESS"
-	ArtifactErrorPrepareFailed       = "ARTIFACT_PREPARE_FAILED"
-	ArtifactErrorDataMigrationFailed = "ARTIFACT_DATA_MIGRATION_FAILED"
-	ArtifactErrorSwitchFailed        = "ARTIFACT_SWITCH_FAILED"
-	ArtifactErrorProbeFailed         = "ARTIFACT_PROBE_FAILED"
-	ArtifactErrorRestoreFailed       = "ARTIFACT_RESTORE_FAILED"
-	ArtifactErrorStateUnknown        = "ARTIFACT_STATE_UNKNOWN"
-	ArtifactErrorDataChanged         = "ARTIFACT_DATA_CHANGED"
-	ArtifactErrorCancelRejected      = "ARTIFACT_CANCEL_REJECTED"
+	ArtifactErrorUpdateInProgress     = "ARTIFACT_UPDATE_IN_PROGRESS"
+	ArtifactErrorPrepareFailed        = "ARTIFACT_PREPARE_FAILED"
+	ArtifactErrorDataMigrationFailed  = "ARTIFACT_DATA_MIGRATION_FAILED"
+	ArtifactErrorSwitchFailed         = "ARTIFACT_SWITCH_FAILED"
+	ArtifactErrorProbeFailed          = "ARTIFACT_PROBE_FAILED"
+	ArtifactErrorRestoreFailed        = "ARTIFACT_RESTORE_FAILED"
+	ArtifactErrorStateUnknown         = "ARTIFACT_STATE_UNKNOWN"
+	ArtifactErrorDataChanged          = "ARTIFACT_DATA_CHANGED"
+	ArtifactErrorCancelRejected       = "ARTIFACT_CANCEL_REJECTED"
 )

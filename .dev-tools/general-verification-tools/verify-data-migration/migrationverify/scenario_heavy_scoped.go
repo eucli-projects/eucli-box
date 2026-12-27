@@ -39,6 +39,8 @@ const (
 	// heavyBackupMaxUnrelatedDivisor 约束范围备份总字节必须远小于无关大文件总量（< 1/20，即 < 5%）。
 	heavyBackupMaxUnrelatedDivisor int64 = 20
 	heavyTestdataSeed                    = int64(20261224)
+	heavyScopedProbeHTTPTimeout          = 5 * time.Second
+	heavyScopedProbePollInterval         = 25 * time.Millisecond
 )
 
 // heavyExcludedUnrelatedDirs 是无论未来迁移链涵盖哪些核心作用域，都绝不允许进入范围备份的非核心目录。
@@ -436,9 +438,9 @@ func countRegularFiles(root string) (int, error) {
 
 func waitForProvidersReady(ctx context.Context, port int, key string, timeout time.Duration) ([]types.ProviderSummary, error) {
 	endpoint := "http://127.0.0.1:" + strconv.Itoa(port) + "/api/providers"
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{Timeout: heavyScopedProbeHTTPTimeout}
 	deadline := time.Now().Add(timeout)
-	ticker := time.NewTicker(25 * time.Millisecond)
+	ticker := time.NewTicker(heavyScopedProbePollInterval)
 	defer ticker.Stop()
 
 	for {

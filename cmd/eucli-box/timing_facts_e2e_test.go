@@ -422,9 +422,9 @@ func TestTimingAndModelFactsFullStackE2E(t *testing.T) {
 	installTimingE2EProbe(t, toolBodiesRoot, probeBin)
 
 	var (
-		mu              sync.Mutex
-		scenario        string
-		scenarioTurn    int
+		mu           sync.Mutex
+		scenario     string
+		scenarioTurn int
 	)
 	setScenario := func(name string) {
 		mu.Lock()

@@ -926,4 +926,3 @@ func TestRunInterjection_SaveFailureDuringConsumeReturnsItemsOnFailedTerminal(t 
 		t.Fatalf("expected interjection returned after consume failure, got %#v", returned)
 	}
 }
-

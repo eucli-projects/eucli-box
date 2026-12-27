@@ -203,4 +203,3 @@ func TestRunInterjectionQueueEventForwardedOverWebSocket(t *testing.T) {
 		t.Fatalf("ws payload = %#v", received["payload"])
 	}
 }
-

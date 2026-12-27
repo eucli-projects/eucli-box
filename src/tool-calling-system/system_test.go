@@ -703,10 +703,10 @@ func (f *fakePermission) ApplyConfirmation(ctx context.Context, decision types.P
 }
 
 type fakeToolStorage struct {
-	tools         map[string]types.ToolDefinition
-	workspaces    map[string]types.Workspace
-	roles         map[string]types.Role
-	sessions      map[string]types.Session
+	tools            map[string]types.ToolDefinition
+	workspaces       map[string]types.Workspace
+	roles            map[string]types.Role
+	sessions         map[string]types.Session
 	attachments      map[string]types.RunAttachment
 	images           map[string]string
 	workDirectory    string

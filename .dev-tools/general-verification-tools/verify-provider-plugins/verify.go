@@ -14,7 +14,11 @@ import (
 	"devtools/common/toolkit"
 )
 
-const directKey = "provider-plugins-verify-direct-key"
+const (
+	directKey              = "provider-plugins-verify-direct-key"
+	gatewayReadyTimeout    = 30 * time.Second
+	gatewayReadyPollPeriod = 50 * time.Millisecond
+)
 
 type verifier struct {
 	ctx      context.Context
@@ -174,8 +178,8 @@ func (v *verifier) upInstance() (string, error) {
 }
 
 func (v *verifier) waitGatewayReady() error {
-	deadline := time.Now().Add(30 * time.Second)
-	ticker := time.NewTicker(50 * time.Millisecond)
+	deadline := time.Now().Add(gatewayReadyTimeout)
+	ticker := time.NewTicker(gatewayReadyPollPeriod)
 	defer ticker.Stop()
 
 	for {

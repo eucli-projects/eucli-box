@@ -1,94 +1,71 @@
 package main
 
 import (
-	"errors"
+	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"devtools/common/toolutil"
 )
 
-func TestResolveGolangciLint(t *testing.T) {
-	lookPathUnavailable := errors.New("PATH 中不存在 golangci-lint")
-	tests := []struct {
-		name         string
-		flagValue    string
-		envValue     string
-		pathValue    string
-		pathErr      error
-		wantLookPath bool
-		want         string
-		wantErr      bool
-	}{
-		{
-			name:      "参数优先于环境变量与 PATH",
-			flagValue: "C:/flag/golangci-lint.exe",
-			envValue:  "C:/env/golangci-lint.exe",
-			pathValue: "C:/path/golangci-lint.exe",
-			want:      "C:/flag/golangci-lint.exe",
-		},
-		{
-			name:      "参数为空时环境变量优先于 PATH",
-			envValue:  "C:/env/golangci-lint.exe",
-			pathValue: "C:/path/golangci-lint.exe",
-			want:      "C:/env/golangci-lint.exe",
-		},
-		{
-			name:         "参数与环境变量为空时取 PATH 结果",
-			pathValue:    "C:/path/golangci-lint.exe",
-			wantLookPath: true,
-			want:         "C:/path/golangci-lint.exe",
-		},
-		{
-			name:         "三者都不可用时返回错误",
-			pathErr:      lookPathUnavailable,
-			wantLookPath: true,
-			wantErr:      true,
-		},
-		{
-			name:         "仅含空白的参数与环境变量视为未提供",
-			flagValue:    " \t ",
-			envValue:     "   ",
-			pathValue:    "C:/path/golangci-lint.exe",
-			wantLookPath: true,
-			want:         "C:/path/golangci-lint.exe",
-		},
+func TestVerifyStaticLintHelp(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	if code := run([]string{"--help"}, &out, &errBuf); code != 0 {
+		t.Fatalf("expected --help exit 0, got %d", code)
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			getenv := func(key string) string {
-				if key != "GOLANGCI_LINT_BIN" {
-					t.Fatalf("getenv 键 = %q，期望 GOLANGCI_LINT_BIN", key)
-				}
-				return test.envValue
-			}
-			lookPathCalled := false
-			lookPath := func(name string) (string, error) {
-				lookPathCalled = true
-				if name != "golangci-lint" {
-					t.Fatalf("lookPath 名称 = %q，期望 golangci-lint", name)
-				}
-				return test.pathValue, test.pathErr
-			}
-			got, err := resolveGolangciLint(test.flagValue, getenv, lookPath)
-			if lookPathCalled != test.wantLookPath {
-				t.Fatalf("lookPath 调用 = %t，期望 %t", lookPathCalled, test.wantLookPath)
-			}
-			if test.wantErr {
-				if err == nil {
-					t.Fatal("resolveGolangciLint() error = nil，期望错误")
-				}
-				for _, fragment := range []string{"-golangci-lint-bin", "GOLANGCI_LINT_BIN"} {
-					if !strings.Contains(err.Error(), fragment) {
-						t.Fatalf("错误 %q 缺少片段 %q", err, fragment)
-					}
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("resolveGolangciLint() error = %v", err)
-			}
-			if got != test.want {
-				t.Fatalf("resolveGolangciLint() = %q，期望 %q", got, test.want)
-			}
-		})
+}
+
+// TestNegativeProofForbidigoAndDepguard 验证真实 .dev-tools/.golangci.yml
+// 能够拦截裸 time.Sleep（forbidigo）与同级 cmd 互导（depguard）。
+func TestNegativeProofForbidigoAndDepguard(t *testing.T) {
+	if _, _, err := toolutil.ResolveBinary("", lintBinEnvVar, "golangci-lint"); err != nil {
+		if strings.EqualFold(os.Getenv("CI"), "true") {
+			t.Fatalf("golangci-lint MUST be installed in CI: %v", err)
+		}
+		t.Skip("golangci-lint not found via GOLANGCI_LINT_BIN or PATH")
 	}
+	repoCfg, err := filepath.Abs(filepath.Join("..", "..", ".golangci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgBytes, err := os.ReadFile(repoCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("forbidigo-sleep", func(t *testing.T) {
+		tmp := t.TempDir()
+		_ = os.WriteFile(filepath.Join(tmp, "go.mod"), []byte("module badlint\n\ngo 1.24\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(tmp, ".golangci.yml"), cfgBytes, 0o644)
+		badSrc := "package main\n\nimport \"time\"\n\nfunc main() {\n\ttime." + "Sleep(time.Millisecond)\n}\n"
+		_ = os.WriteFile(filepath.Join(tmp, "main.go"), []byte(badSrc), 0o644)
+
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"--root", tmp}, &out, &errBuf); code == 0 {
+			t.Fatal("expected forbidigo rule to reject bare sleep call")
+		}
+		if !strings.Contains(out.String()+errBuf.String(), "forbidigo") {
+			t.Fatalf("expected forbidigo diagnostic, got:\n%s\n%s", out.String(), errBuf.String())
+		}
+	})
+
+	t.Run("depguard-sibling-cmd", func(t *testing.T) {
+		tmp := t.TempDir()
+		_ = os.MkdirAll(filepath.Join(tmp, "cmd", "a"), 0o755)
+		_ = os.MkdirAll(filepath.Join(tmp, "cmd", "b"), 0o755)
+		_ = os.WriteFile(filepath.Join(tmp, "go.mod"), []byte("module devtools\n\ngo 1.24\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(tmp, ".golangci.yml"), cfgBytes, 0o644)
+		_ = os.WriteFile(filepath.Join(tmp, "cmd", "b", "b.go"), []byte("package b\n\nfunc Ping() {}\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(tmp, "cmd", "a", "main.go"), []byte("package main\n\nimport \"devtools/cmd/b\"\n\nfunc main() { b.Ping() }\n"), 0o644)
+
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"--root", tmp}, &out, &errBuf); code == 0 {
+			t.Fatal("expected depguard rule to reject sibling cmd import")
+		}
+		if !strings.Contains(out.String()+errBuf.String(), "depguard") {
+			t.Fatalf("expected depguard diagnostic, got:\n%s\n%s", out.String(), errBuf.String())
+		}
+	})
 }

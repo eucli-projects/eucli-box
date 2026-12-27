@@ -20,6 +20,8 @@ import (
 	"eucli-box/pkg/datapaths"
 )
 
+const isolationProbeHTTPTimeout = 15 * time.Second
+
 type serviceProfile struct {
 	Port int    `json:"port"`
 	Key  string `json:"key"`
@@ -366,7 +368,7 @@ func requireStatus(ctx context.Context, method string, url string, key string, b
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := &http.Client{Timeout: isolationProbeHTTPTimeout}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -385,7 +387,7 @@ func listPersistentKeyCount(ctx context.Context, endpoint string, key string) (i
 		return 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := &http.Client{Timeout: isolationProbeHTTPTimeout}
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, err
