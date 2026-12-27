@@ -22,8 +22,9 @@ const (
 	agentRoleID         = "role-mock-plugin-agent"
 	relayKeyName        = "inst-provider-plugin-relay"
 
-	installPollTimeout = 30 * time.Second
-	runPollTimeout     = 30 * time.Second
+	installPollTimeout      = 30 * time.Second
+	runPollTimeout          = 30 * time.Second
+	pluginStatePollInterval = 50 * time.Millisecond
 )
 
 func (v *verifier) checkInitialPluginsEmpty() (string, error) {
@@ -68,7 +69,7 @@ func (v *verifier) checkImportMockPlugin() (string, error) {
 func (v *verifier) waitPluginInstallActive(pluginID string) (types.ArtifactInstallState, error) {
 	path := "/api/provider-plugins/" + pluginID + "/install-state"
 	deadline := time.Now().Add(installPollTimeout)
-	ticker := time.NewTicker(50 * time.Millisecond)
+	ticker := time.NewTicker(pluginStatePollInterval)
 	defer ticker.Stop()
 
 	for {
@@ -626,7 +627,7 @@ func (v *verifier) checkChatDispatchAgentRun() (string, error) {
 func (v *verifier) waitRunCompleted(runID string) (types.RunState, error) {
 	path := "/api/runs/" + runID
 	deadline := time.Now().Add(runPollTimeout)
-	ticker := time.NewTicker(50 * time.Millisecond)
+	ticker := time.NewTicker(pluginStatePollInterval)
 	defer ticker.Stop()
 
 	for {

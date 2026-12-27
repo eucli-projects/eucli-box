@@ -2,26 +2,26 @@
 
 # 开发、构建与测试
 
-本仓库通过 `go.work` 组合主仓（`.`）与开发工具模块（`./.dev-tools`）。应用自述清单以 `fw-app.json` 为准，登记动作以 `eucli-run.json` 为准。AI 工具、系统插件与供应商插件均已拆分为独立仓库发布演进，本仓库聚焦 `eucli-box` 内核本体与开发验证工具族。
+本仓库通过 `go.work` 组合主仓（`.`）与开发工具模块（`./.dev-tools`），应用自述清单以 `fw-app.json` 为准，登记动作以 `eucli-run.json` 为准，上游底座对齐版本印记见 `eucli-templates.json`。AI 工具、系统插件与供应商插件均已拆分为独立仓库发布演进，本仓库聚焦 `eucli-box` 内核本体与开发验证工具族。
 
 多实例启动配置见 [launch/README.md](../launch/README.md)，仓内工具全览见 [.dev-tools/README.md](../.dev-tools/README.md)。
 
 ## 双模块编译与测试
 
-`.dev-tools` 依赖主仓 `pkg/*` 与部分内部契约；改动导出包时必须同时验证两个模块：
+`.dev-tools` 依赖主仓 `pkg/*` 与公开契约；改动导出包时必须同时验证两个模块：
 
 ```powershell
 # 主业务端内核（对应 eucli-run.json 中的 atom-test-core）
 go build ./...
-go test ./pkg/... ./src/... ./cmd/... ./internal/...
+go test -count=1 ./pkg/... ./src/... ./cmd/... ./internal/...
 
 # 开发工具模块（对应 eucli-run.json 中的 atom-test-devtools）
 go -C .dev-tools build ./...
-go -C .dev-tools test ./...
+go -C .dev-tools test -count=1 ./...
 ```
 
 > **`go -C .dev-tools` 工作目录注意事项**：`go -C .dev-tools ...` 会在执行前把工作目录切换到 `.dev-tools/`。因此：
-> 1. 接受 `-root` / `--root` 的工具须显式传入 `-root ..` 以指向仓库根目录；
+> 1. 接受 `-root` / `--root` 的工具须显式传入 `-root ..`（或 `--root ..`）以指向仓库根目录；
 > 2. 任何相对路径参数（如 `--out`、`--data-dir`、`--ready-file`、`--exe`、`--custom-file`）都会相对 `.dev-tools/` 解析（落入仓库内部，可能触发 `eucli-testdata` 路径安全拦截），请始终传入**绝对外部路径**（如 `"$env:TEMP\..."` 或 `/tmp/...`）。
 
 ## 三种动作执行方式与本机静态检查前置
@@ -29,14 +29,15 @@ go -C .dev-tools test ./...
 本仓库支持三种等价调用方式，均以 `eucli-run.json` 为单一动作事实源：
 
 1. **`eucli-run`（外部工作区调度器 CLI）**：面向多仓工作区的统一入口，在任意工作区目录执行 `eucli-run run eucli-box <action>`；
-2. **`.dev-tools/run-action.sh`（仓库内 Linux/macOS 本地执行器）**：无需安装 `eucli-run`，依赖本机 `python3`，直接读取仓根 `eucli-run.json` 递归展开并执行原子/组合动作；
-3. **直调 `go` 命令（全平台通用）**：Windows / Linux / macOS 均可直接运行 `go test ...` 或 `go -C .dev-tools run ...`，零额外脚本依赖。
+2. **`cmd/run-actions`（仓库内跨平台纯 Go 动作执行器）**：零外部脚本依赖，Windows / Linux / macOS 统一直接读取 `eucli-run.json` 顺序编排并透传退出码：
+   `go -C .dev-tools run ./cmd/run-actions --root .. --list` / `verify-static` / `verify-unit` / `verify-fast`；
+3. **直调 `go` 命令（全平台通用）**：Windows / Linux / macOS 均可直接运行 `go test ...` 或 `go -C .dev-tools run ...`。
 
-本机执行 `verify-static`（静态检查组合动作）需具备以下外部 CLI（加入 `PATH` 或通过对应环境变量/参数显式指定）：
+本机执行 `verify-static`（静态检查组合动作，含 `atom-static-lint`、`atom-secret-scan`、`atom-doc-check`、`atom-version-check`、`atom-verify-ssot`、`atom-verify-lint-baseline`、`atom-verify-timeout-baseline`、`atom-test-system`）需具备以下外部 CLI（加入 `PATH` 或通过对应环境变量/参数显式指定）：
 
 | 工具 | 最低版本 | 消费原子 | 显式覆盖方式 |
 | --- | --- | --- | --- |
-| `golangci-lint` | v2（匹配 `.golangci.yml`） | `verify-static-lint` | `-golangci-lint-bin` / `GOLANGCI_LINT_BIN` |
+| `golangci-lint` | v2（匹配 `.golangci.yml` 与 `.dev-tools/.golangci.yml`） | `verify-static-lint` | `-golangci-lint-bin` / `GOLANGCI_LINT_BIN` |
 | `gitleaks` | v8+ | `verify-secret-scan` | `-gitleaks-bin` / `GITLEAKS_BIN` |
 | `edm`（`eucli-doc-manager`） | v0.4+ | `verify-doc-check` | `-edm-bin` / `EDM_BIN` |
 
@@ -58,15 +59,14 @@ go -C .dev-tools run ./eucli-version -root .. -target eucli-box
 go -C .dev-tools run ./pack-box -root ..
 ```
 
-### Linux / macOS（Bash）
-
-仓库内所有 Windows `.cmd` / `.ps1` 开发与验证脚本均配有 1:1 `.sh` 版本，亦可通过 `.dev-tools/run-action.sh`（需 `python3`）直接消费 `eucli-run.json`：
+### Linux / macOS / 全平台通用
 
 ```bash
-# 查看或执行 eucli-run.json 中任意原子/组合动作
-./.dev-tools/run-action.sh --list
-./.dev-tools/run-action.sh verify-static   # golangci-lint / gitleaks / edm 文档一跳门禁 / 版本校验
-./.dev-tools/run-action.sh verify-unit     # atom-test-core（主仓）+ atom-test-devtools（.dev-tools）
+# 查看或执行 eucli-run.json 中任意原子/组合动作（纯 Go 跨平台，Windows / Linux / macOS 通用）
+go -C .dev-tools run ./cmd/run-actions --root .. --list
+go -C .dev-tools run ./cmd/run-actions --root .. verify-static   # 静态检查、密钥扫描、文档一跳、版本、SSOT、超时基线与元自检
+go -C .dev-tools run ./cmd/run-actions --root .. verify-unit     # atom-test-core（主仓）+ atom-test-devtools（.dev-tools）
+go -C .dev-tools run ./cmd/run-actions --root .. verify-fast     # verify-static + verify-unit
 
 # 启动开发盒子（编译并按 launch/launch.local.json 启动普通模式服务）
 ./.dev-tools/dev-box/run-dev-box.sh
@@ -82,10 +82,10 @@ go -C .dev-tools run ./pack-box -root ..
 
 ## 双平台云端 CI 与分支协作流
 
-仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions 同时运行 `ubuntu-latest` 与 `windows-latest` 双机验证（覆盖静态检查、密钥扫描、文档一跳门禁、版本校验、全量 Go 单测、`dev-box` 装配，以及 `verify-isolation`、`verify-dev-box`、`verify-background-access`、`verify-data-migration`、`verify-provider-plugins`、`verify-api-relay`、`verify-testdata` 全部真实实例验收；Windows 端额外运行 `verify-tool-plugin-update`，并启用 Go / `golangci-lint` 缓存与同分支并发去重），同时由独立轻量工作流 [`.github/workflows/doc-check.yml`](../.github/workflows/doc-check.yml) 调用 `eucli-doc-manager` 共享可复用工作流在十余秒内完成全仓严格文档门禁。
+仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions 同时运行 `ubuntu-latest` 与 `windows-latest` 双机验证（覆盖 `verify-fast` 全部静态门禁与双模块单测、`dev-box` 装配，以及 `verify-isolation`、`verify-dev-box`、`verify-background-access`、`verify-data-migration`、`verify-provider-plugins`、`verify-api-relay`、`verify-testdata`、`verify-repro-build`、`verify-benchmark`、`verify-placeholders`；Windows 端额外运行 `verify-tool-plugin-update`，并启用 Go / `golangci-lint` 缓存与同分支并发去重），同时由独立轻量工作流 [`.github/workflows/doc-check.yml`](../.github/workflows/doc-check.yml) 调用 `eucli-doc-manager` 共享可复用工作流在十余秒内完成全仓严格文档门禁。
 
-- **云端 CI 自动触发规则**：`ci.yml` 在推送到 `main`、`feat/**`、`fix/**`、`chore/**` 分支或向 `main` 发起 PR 时自动触发（纯 `**/*.md` 文档变更自动跳过重型 `ci.yml`，只跑 `doc-check.yml`）；若分支不命中上述前缀，需通过 `gh workflow run ci.yml --ref <branch>` 或 `ci-route` 手动触发。
-- **`ci-route` 洁净与已推送前置**：`verify-all` 与 `verify-instances` 默认经 `.dev-tools/ci-route` 路由至云端 CI；运行前强制要求**工作区无未提交改动**且本地 `HEAD` 已推送至 `origin/<branch>`，否则以退出码 `2` 中止并提示提交推送或离线改用 `verify-all-local` / `verify-instances-local`。
+- **云端 CI 自动触发规则**：`ci.yml` 在推送到受保护主干 `main` 或向 `main` 发起 PR 时自动触发（纯 `**/*.md` 文档变更自动跳过重型 `ci.yml`，只跑 `doc-check.yml`）；功能分支统一通过 PR 触发，避免 `push` 与 `pull_request` 重复跑两次流水线，也可通过 `gh workflow run ci.yml --ref <branch>` 或 `ci-route` 手动触发。
+- **`ci-route` 洁净与已推送前置**：`verify-all` 与 `verify-instances` 默认经 `.dev-tools/cmd/ci-route` 路由至云端 CI；运行前强制要求**工作区无未提交改动**且本地 `HEAD` 已推送至 `origin/<branch>`，否则以退出码 `2` 中止并提示提交推送或离线改用 `verify-all-local` / `verify-instances-local`。
 
 推荐日常开发流程：
 
@@ -94,8 +94,8 @@ go -C .dev-tools run ./pack-box -root ..
 git switch main && git pull --ff-only
 git switch -c feat/your-feature
 
-# 2. 本地修改并运行轻量局部单测；需要全量或真机双端体检时，提交并推分支后直接跑 verify-all / verify-instances
-#    （两个重型入口默认经 .dev-tools/ci-route 路由到云端 CI 并以 30 秒低频跟踪；离线本机兜底用 verify-all-local / verify-instances-local）
+# 2. 本地修改并运行 verify-fast；需要全量或真机双端体检时，提交并推分支后直接跑 verify-all / verify-instances
+#    （两个重型入口默认经 .dev-tools/cmd/ci-route 路由到云端 CI 并以 30 秒低频跟踪；离线本机兜底用 verify-all-local / verify-instances-local）
 git push -u origin feat/your-feature
 eucli-run run eucli-box verify-all               # 默认自动接管/触发双平台云端 CI 并返回结果
 eucli-run run eucli-box verify-instances         # 默认路由到云端 CI 真机实例验收

@@ -56,8 +56,8 @@ type IndexVersion struct {
 	// nil 表示旧版索引未提供能力声明；非 nil（含空切片）表示索引明确声明了该版本的完整能力集合。
 	Capabilities *[]types.ToolCapability `json:"capabilities,omitempty"`
 	ReleaseNotes string                  `json:"releaseNotes,omitempty"`
-	ReleaseURL     string                       `json:"releaseUrl,omitempty"`
-	Packages       []IndexPackage               `json:"packages"`
+	ReleaseURL   string                  `json:"releaseUrl,omitempty"`
+	Packages     []IndexPackage          `json:"packages"`
 }
 
 // IndexPackage 是索引中一个平台压缩包记录。

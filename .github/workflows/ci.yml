@@ -47,33 +47,58 @@ jobs:
           version: latest
           install-only: true
 
-      - name: Install gitleaks (Linux)
+      - name: Install verified gitleaks (Linux)
         if: runner.os == 'Linux'
         shell: bash
+        env:
+          GITLEAKS_VERSION: 8.30.1
         run: |
           set -euo pipefail
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          curl -fsSL "${base}/${archive}" -o "${tmp_dir}/${archive}"
+          curl -fsSL "${base}/gitleaks_${GITLEAKS_VERSION}_checksums.txt" -o "${tmp_dir}/checksums.txt"
+          expected="$(awk -v f="${archive}" '{gsub(/^\*/, "", $2); if ($2 == f) {print $1; exit}}' "${tmp_dir}/checksums.txt")"
+          test -n "$expected"
+          actual="$(sha256sum "${tmp_dir}/${archive}" | awk '{print $1}')"
+          test "$expected" = "$actual"
           dest="$RUNNER_TEMP/gitleaks"
           mkdir -p "$dest"
-          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" -o "$RUNNER_TEMP/gitleaks.tar.gz"
-          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$dest" gitleaks
-          chmod +x "$dest/gitleaks"
+          tar -xzf "${tmp_dir}/${archive}" -C "$dest" gitleaks
+          chmod 0755 "$dest/gitleaks"
           echo "$dest" >> "$GITHUB_PATH"
           "$dest/gitleaks" version
 
-      - name: Install gitleaks (Windows)
+      - name: Install verified gitleaks (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          GITLEAKS_VERSION: 8.30.1
         run: |
           $ErrorActionPreference = "Stop"
+          $tmp = Join-Path $env:RUNNER_TEMP "gitleaks-install"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $ver = $env:GITLEAKS_VERSION
+          $archive = "gitleaks_${ver}_windows_x64.zip"
+          $base = "https://github.com/gitleaks/gitleaks/releases/download/v${ver}"
+          $zip = Join-Path $tmp $archive
+          $sums = Join-Path $tmp "checksums.txt"
+          Invoke-WebRequest -Uri "$base/$archive" -OutFile $zip
+          Invoke-WebRequest -Uri "$base/gitleaks_${ver}_checksums.txt" -OutFile $sums
+          $line = Get-Content $sums | Where-Object { $_ -match "\s+\*?$archive$" } | Select-Object -First 1
+          if (-not $line) { throw "Missing checksum for $archive" }
+          $expected = ($line -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) { throw "Checksum mismatch for $archive" }
           $dest = Join-Path $env:RUNNER_TEMP "gitleaks"
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
-          $zip = Join-Path $env:RUNNER_TEMP "gitleaks.zip"
-          Invoke-WebRequest -Uri "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip" -OutFile $zip
           Expand-Archive -Path $zip -DestinationPath $dest -Force
           Add-Content -Path $env:GITHUB_PATH -Value $dest
           & (Join-Path $dest "gitleaks.exe") version
 
-      - name: Install edm (Linux)
+      - name: Install verified edm (Linux)
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -90,7 +115,7 @@ jobs:
           echo "$dest" >> "$GITHUB_PATH"
           "$dest/edm" --version
 
-      - name: Install edm (Windows)
+      - name: Install verified edm (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -110,21 +135,8 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $dest
           & $exe --version
 
-      - name: Static checks (lint, secret scan, doc check, version)
-        shell: bash
-        run: |
-          set -euo pipefail
-          go -C .dev-tools run ./general-verification-tools/verify-static-lint -root ..
-          go -C .dev-tools run ./general-verification-tools/verify-secret-scan -root ..
-          go -C .dev-tools run ./general-verification-tools/verify-doc-check -root ..
-          go -C .dev-tools run ./eucli-version -root .. -target eucli-box
-
-      - name: Unit tests (core, devtools)
-        shell: bash
-        run: |
-          set -euo pipefail
-          go test ./pkg/... ./src/... ./cmd/... ./internal/...
-          go -C .dev-tools test ./...
+      - name: Static checks and unit tests (verify-fast)
+        run: go -C .dev-tools run ./cmd/run-actions --root .. verify-fast
 
       - name: Stage dev-box binary (Linux)
         if: runner.os == 'Linux'
@@ -136,19 +148,9 @@ jobs:
         shell: cmd
         run: .dev-tools\dev-box\prepare-dev-box.cmd
 
-      - name: Real-instance isolation and end-to-end verification
-        shell: bash
-        run: |
-          set -euo pipefail
-          go -C .dev-tools run ./general-verification-tools/verify-isolation -root ..
-          go -C .dev-tools run ./general-verification-tools/verify-dev-box -root ..
-          go -C .dev-tools run ./general-verification-tools/verify-background-access -root ..
-          go -C .dev-tools run ./general-verification-tools/verify-data-migration -root ..
-          go -C .dev-tools run ./general-verification-tools/verify-provider-plugins -root ..
-          go -C .dev-tools run ./general-verification-tools/verify-api-relay -root ..
-          go -C .dev-tools run ./general-verification-tools/verify-testdata -root ..
+      - name: Cross-platform real-instance, reproducibility & benchmark verification
+        run: go -C .dev-tools run ./cmd/run-actions --root .. atom-verify-isolation atom-inst-dev-box atom-inst-bg-access atom-inst-data-migration atom-inst-provider-plugins atom-inst-api-relay atom-inst-testdata atom-verify-repro-build atom-verify-benchmark verify-placeholders
 
       - name: Real-instance tool & plugin update verification (Windows)
         if: runner.os == 'Windows'
-        shell: bash
-        run: go -C .dev-tools run ./general-verification-tools/verify-tool-plugin-update -root ..
+        run: go -C .dev-tools run ./cmd/run-actions --root .. atom-inst-plugin-update

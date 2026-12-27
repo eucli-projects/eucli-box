@@ -54,6 +54,9 @@ const (
 	envInstance      = "EUCLI_BOX_INSTANCE"
 	envPort          = "EUCLI_BOX_PORT"
 	envSecretKeyPath = "EUCLI_BOX_SECRET_KEY_PATH"
+
+	earlyGateShutdownTimeout = 5 * time.Second
+	runtimeShutdownTimeout   = 10 * time.Second
 )
 
 type cliOptions struct {
@@ -163,7 +166,7 @@ func run(opts cliOptions) (runErr error) {
 	}
 	defer func() {
 		if early != nil && early.gate != nil && !early.handedOff {
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), earlyGateShutdownTimeout)
 			defer cancel()
 			_ = early.gate.Shutdown(shutdownCtx)
 		}
@@ -270,13 +273,13 @@ func shutdownEarlyGate(early *earlyMigrationGate) {
 	if early == nil || early.gate == nil || early.handedOff {
 		return
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), earlyGateShutdownTimeout)
 	defer cancel()
 	_ = early.gate.Shutdown(shutdownCtx)
 }
 
 func shutdownRuntime(binding gatewayBinding, early *earlyMigrationGate, systems *coreSystems, maintenanceDone <-chan struct{}) error {
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), runtimeShutdownTimeout)
 	defer cancel()
 	binding.access.Shutdown(shutdownCtx)
 	if early != nil && early.gate != nil {

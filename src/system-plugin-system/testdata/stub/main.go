@@ -58,6 +58,17 @@ type behavior struct {
 	} `json:"emitEvent"`
 }
 
+const (
+	noReadyBlockDuration  = time.Hour
+	waitForFilePollPeriod = 20 * time.Millisecond
+)
+
+func waitDuration(d time.Duration) {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	<-timer.C
+}
+
 var (
 	writeMu          sync.Mutex
 	encoder          *json.Encoder
@@ -84,7 +95,7 @@ func main() {
 		os.Exit(4)
 	}
 	if settings.NoReady {
-		time.Sleep(time.Hour)
+		waitDuration(noReadyBlockDuration)
 	}
 	pluginID := hello.PluginID
 	if settings.Handshake == "plugin-id-mismatch" {
@@ -170,10 +181,10 @@ func handleInvoke(incoming message) {
 		if _, err := os.Stat(settings.WaitForFile); err == nil {
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
+		waitDuration(waitForFilePollPeriod)
 	}
 	if settings.InvokeDelayMs > 0 {
-		time.Sleep(time.Duration(settings.InvokeDelayMs) * time.Millisecond)
+		waitDuration(time.Duration(settings.InvokeDelayMs) * time.Millisecond)
 	}
 	record(map[string]any{"kind": "invoke", "capability": incoming.Capability, "interfaces": incoming.Interfaces})
 	status := settings.Status

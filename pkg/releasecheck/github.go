@@ -13,21 +13,21 @@ import (
 // ReleaseCandidate 是已经由统一版本索引确认过的可下载事实；
 // 不携带任何来自发行附属清单的信息。
 type ReleaseCandidate struct {
-	Artifact         types.ReleaseArtifactIdentity
-	Version          string
-	PublishedAt      time.Time
-	SourceRevision   string
-	SourceRepository string
-	DataVersion      string
+	Artifact             types.ReleaseArtifactIdentity
+	Version              string
+	PublishedAt          time.Time
+	SourceRevision       string
+	SourceRepository     string
+	DataVersion          string
 	Compatibility        *types.EucliBoxCompatibility
 	Capabilities         []types.ToolCapability
 	CapabilitiesDeclared bool
 	ReleaseNotes         string
-	Source           types.ReleaseSourceRef
-	ReleaseURL       string
-	ArchiveURL       string
-	SizeBytes        int64
-	SHA256           string
+	Source               types.ReleaseSourceRef
+	ReleaseURL           string
+	ArchiveURL           string
+	SizeBytes            int64
+	SHA256               string
 	// Local 标记候选来自本机货架，取货使用本地文件复制。
 	Local bool
 }

@@ -25,6 +25,6 @@
 
 - [verify-doc-check](verify-doc-check/README.md)：基于 `edm`（`eucli-doc-manager`）的静态文档体检原子（死链、野文档、一跳直达硬门禁与 Git 依赖锚点）。
 - [verify-secret-scan](verify-secret-scan/README.md)：基于 `gitleaks` 的工作区、暂存区与全量历史静态密钥扫描原子（配置见仓库根 `.gitleaks.toml`）。
-- [verify-static-lint](verify-static-lint/README.md)：统一静态检查原子：主仓与 `.dev-tools` 模块经 `golangci-lint`（配置见仓库根 `.golangci.yml`）全量检查。
+- [verify-static-lint](verify-static-lint/README.md)：统一静态检查原子：主仓与 `.dev-tools` 模块按各自 `.golangci.yml` 执行 `gofmt` / `go build` / `go vet` / `golangci-lint` 全量检查。
 
 <!-- edm-dep: eucli-run.json @ 2fdc572ade19 -->

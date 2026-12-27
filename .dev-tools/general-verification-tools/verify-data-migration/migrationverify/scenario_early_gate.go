@@ -21,9 +21,11 @@ const (
 	// 共约 4.5 MiB 合法 JSON），在零生产补丁的前提下自然提供 ~1-2 秒的真实迁移窗口。
 	earlyGateSeedSpec = `{"smallFiles":30,"blobCount":0,"extraProviders":24,"modelsPerProvider":1800}`
 
-	earlyGateOpenTimeout  = 15 * time.Second
-	earlyGateReadyTimeout = 45 * time.Second
-	earlyGatePollInterval = 5 * time.Millisecond
+	earlyGateOpenTimeout            = 15 * time.Second
+	earlyGateReadyTimeout           = 45 * time.Second
+	earlyGatePollInterval           = 5 * time.Millisecond
+	earlyGateTransitionPollInterval = 20 * time.Millisecond
+	earlyGateHTTPTimeout            = 5 * time.Second
 
 	blockedProviderID = "blocked-during-migration"
 	blockedRoleID     = "blocked-role-during-migration"
@@ -60,7 +62,7 @@ func scenarioEarlyProgressGateAndWriteRejection(ctx context.Context, root string
 		}()
 
 		baseURL := "http://127.0.0.1:" + strconv.Itoa(session.Ports["api"])
-		client := &http.Client{Timeout: 5 * time.Second}
+		client := &http.Client{Timeout: earlyGateHTTPTimeout}
 
 		// 1. 立即探测端口开放并捕获迁移中进度快照
 		firstStatus, err := waitForMigratingReleaseStatus(ctx, client, baseURL, done)
@@ -211,7 +213,7 @@ func assertBoxMigratingError(method string, path string, res rawHTTPResult) erro
 
 func waitForGateTransitionToReady(ctx context.Context, client *http.Client, baseURL string, done <-chan struct{}, initialPercent int) error {
 	deadline := time.Now().Add(earlyGateReadyTimeout)
-	ticker := time.NewTicker(20 * time.Millisecond)
+	ticker := time.NewTicker(earlyGateTransitionPollInterval)
 	defer ticker.Stop()
 
 	lastPercent := initialPercent

@@ -52,6 +52,8 @@ const (
 
 	// routingGroupName 是跨协议路由模型组的名称。
 	routingGroupName = "routing"
+	// mockUpstreamCloseTimeout 是关闭仿真上游的优雅停机超时预算。
+	mockUpstreamCloseTimeout = 10 * time.Second
 	// routingModelName 是路由模型组对外暴露的模型 ID。
 	routingModelName = "assistant"
 	// fallbackGroupName 是故障兜底模型组的名称。
@@ -216,7 +218,7 @@ func (v *verifier) closeMockUpstream() {
 	if v.mock == nil {
 		return
 	}
-	closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	closeCtx, cancel := context.WithTimeout(context.Background(), mockUpstreamCloseTimeout)
 	defer cancel()
 	if err := v.mock.Close(closeCtx); err != nil {
 		v.summary.fail("关闭仿真上游", err)

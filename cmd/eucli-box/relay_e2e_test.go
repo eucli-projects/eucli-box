@@ -178,8 +178,8 @@ func (s *relayE2EStack) saveFixtures(t *testing.T) {
 			Name:           "anthropic-upstream",
 			ConnectionMode: types.ProviderConnectionModeAPI,
 			BaseURL:        s.upstream.URL + "/anthropic",
-			Protocol: types.ProviderProtocolAnthropicLatest,
-			APIKeys:  []types.ProviderAPIKey{{ID: "anthropic-key", Name: "主 Key", Key: relayE2EAnthropicUpstreamKey, Enabled: true, Weight: 1}},
+			Protocol:       types.ProviderProtocolAnthropicLatest,
+			APIKeys:        []types.ProviderAPIKey{{ID: "anthropic-key", Name: "主 Key", Key: relayE2EAnthropicUpstreamKey, Enabled: true, Weight: 1}},
 			RegisteredModels: []types.ProviderRegisteredModel{{
 				ID: "claude-reg", SourceModelID: "claude-upstream-1", SupportsReasoning: true, DefaultReasoningEffort: types.ReasoningEffortMedium,
 			}},
@@ -189,8 +189,8 @@ func (s *relayE2EStack) saveFixtures(t *testing.T) {
 			Name:           "openai-upstream",
 			ConnectionMode: types.ProviderConnectionModeAPI,
 			BaseURL:        s.upstream.URL + "/openai",
-			Protocol: types.ProviderProtocolOpenAI,
-			APIKeys:  []types.ProviderAPIKey{{ID: "openai-key", Name: "主 Key", Key: relayE2EOpenAIUpstreamKey, Enabled: true, Weight: 1}},
+			Protocol:       types.ProviderProtocolOpenAI,
+			APIKeys:        []types.ProviderAPIKey{{ID: "openai-key", Name: "主 Key", Key: relayE2EOpenAIUpstreamKey, Enabled: true, Weight: 1}},
 			RegisteredModels: []types.ProviderRegisteredModel{{
 				ID: "gpt-reg", SourceModelID: "gpt-upstream-1", SupportsReasoning: true, DefaultReasoningEffort: types.ReasoningEffortMedium,
 			}},
