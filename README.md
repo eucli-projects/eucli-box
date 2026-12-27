@@ -80,4 +80,4 @@
 
 - **可选本地发布**：显式要求本地执行时复用 `eucli-projects/fast-window-release-workflows`（`node <fast-window-release-workflows>/bin/fw-release.mjs app --core <release-workflows> ...`）。
 
-<!-- edm-dep: eucli-run.json @ 2fdc572ade19 -->
+<!-- edm-dep: eucli-run.json @ ec088d9fd4de -->

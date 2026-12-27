@@ -30,4 +30,4 @@ go -C .dev-tools run ./general-verification-tools/verify-static-lint -root ..
 
 全部通过退出码为 `0`，任一步失败为 `1`。
 
-<!-- edm-dep: .dev-tools/general-verification-tools/verify-static-lint/main.go @ 57cb2bbfe526 -->
+<!-- edm-dep: .dev-tools/general-verification-tools/verify-static-lint/main.go @ ec088d9fd4de -->

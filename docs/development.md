@@ -122,4 +122,4 @@ gh pr create --base main --head feat/your-feature
 
 <!-- edm-dep: go.work @ 428e853a9d84 -->
 <!-- edm-dep: fw-app.json @ 0a5554972203 -->
-<!-- edm-dep: eucli-run.json @ 2fdc572ade19 -->
+<!-- edm-dep: eucli-run.json @ ec088d9fd4de -->
