@@ -393,17 +393,17 @@ func NormalizeRunOrigin(origin RunOrigin) RunOrigin {
 }
 
 type RunRequest struct {
-	RoleID             string           `json:"roleId"`
-	WorkspaceID        string           `json:"workspaceId,omitempty"`
-	SessionID          string           `json:"sessionId"`
-	Message            string           `json:"message"`
-	Attachments        []RunAttachment  `json:"attachments,omitempty"`
-	ParentMessageID    string           `json:"parentMessageId,omitempty"`
-	UserMessageID      string           `json:"userMessageId,omitempty"`
-	ContextMessageID   string           `json:"contextMessageId,omitempty"`
-	Origin             RunOrigin        `json:"origin,omitempty"`
-	ModelOverride      *ModelCoordinate `json:"modelOverride,omitempty"`
-	ReasoningEffort    ReasoningEffort  `json:"reasoningEffort,omitempty"`
+	RoleID             string                `json:"roleId"`
+	WorkspaceID        string                `json:"workspaceId,omitempty"`
+	SessionID          string                `json:"sessionId"`
+	Message            string                `json:"message"`
+	Attachments        []RunAttachment       `json:"attachments,omitempty"`
+	ParentMessageID    string                `json:"parentMessageId,omitempty"`
+	UserMessageID      string                `json:"userMessageId,omitempty"`
+	ContextMessageID   string                `json:"contextMessageId,omitempty"`
+	Origin             RunOrigin             `json:"origin,omitempty"`
+	ModelOverride      *ModelCoordinate      `json:"modelOverride,omitempty"`
+	ReasoningEffort    ReasoningEffort       `json:"reasoningEffort,omitempty"`
 	HookPromptMode     string                `json:"hookPromptMode,omitempty"`
 	HookPromptPresetID string                `json:"hookPromptPresetId,omitempty"`
 	Stream             *bool                 `json:"stream,omitempty"`

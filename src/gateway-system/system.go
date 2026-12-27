@@ -362,16 +362,16 @@ type system struct {
 	systemPlugins   SystemPluginSystem
 	providerPlugins ProviderPluginSystem
 	assist          AIAssistSystem
-	releaseSource  ReleaseSourceSystem
-	requestRecords RequestRecordSystem
-	sessionChanges SessionChangeSource
-	access         AccessSystem
-	relay          RelaySystem
-	acp            ACPSystem
-	mux            *http.ServeMux
-	server         *http.Server
-	upgrader       websocket.Upgrader
-	endpoint       string
+	releaseSource   ReleaseSourceSystem
+	requestRecords  RequestRecordSystem
+	sessionChanges  SessionChangeSource
+	access          AccessSystem
+	relay           RelaySystem
+	acp             ACPSystem
+	mux             *http.ServeMux
+	server          *http.Server
+	upgrader        websocket.Upgrader
+	endpoint        string
 
 	wsMu        sync.Mutex
 	connections map[*websocket.Conn]struct{}
@@ -462,29 +462,29 @@ func NewSystem(config Config, runtime RuntimeSystem, roles RoleSystem, workspace
 	}
 	boxRelease.Version = boxVersion
 	s := &system{
-		config:         config,
-		boxRelease:     boxRelease,
-		runtime:        runtime,
-		roles:          roles,
-		workspaces:     workspaces,
-		providers:      providers,
-		tools:          tools,
-		sessions:       sessions,
-		stickers:       stickers,
-		hooks:          hooks,
-		assist:         assist,
-		releaseSource:  releaseSource,
-		requestRecords: requestRecords,
-		sessionChanges: config.SessionChanges,
+		config:          config,
+		boxRelease:      boxRelease,
+		runtime:         runtime,
+		roles:           roles,
+		workspaces:      workspaces,
+		providers:       providers,
+		tools:           tools,
+		sessions:        sessions,
+		stickers:        stickers,
+		hooks:           hooks,
+		assist:          assist,
+		releaseSource:   releaseSource,
+		requestRecords:  requestRecords,
+		sessionChanges:  config.SessionChanges,
 		placeholders:    placeholders,
 		systemPlugins:   systemPlugins,
 		providerPlugins: config.ProviderPlugins,
 		access:          config.Access,
-		relay:          config.Relay,
-		acp:            config.ACP,
-		mux:            http.NewServeMux(),
-		upgrader:       websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }},
-		connections:    map[*websocket.Conn]struct{}{},
+		relay:           config.Relay,
+		acp:             config.ACP,
+		mux:             http.NewServeMux(),
+		upgrader:        websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }},
+		connections:     map[*websocket.Conn]struct{}{},
 
 		promptLibraries: promptLibraries,
 		promptFolders:   promptFolders,

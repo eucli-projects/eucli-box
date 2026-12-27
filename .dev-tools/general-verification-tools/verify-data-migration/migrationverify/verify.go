@@ -202,7 +202,9 @@ func runScenarios(ctx context.Context, root string, workDir string, summary *che
 	}{
 		{"首装", func() error { return scenarioInitialInstall(ctx, root, boxExe, targetVersion) }},
 		{"无迁移", func() error { return scenarioNoMigration(ctx, root, boxExe, targetVersion) }},
-		{"重负载范围备份排除", func() error { return scenarioHeavyScopedBackupExclusion(ctx, root, workDir, harnessPath, targetVersion) }},
+		{"重负载范围备份排除", func() error {
+			return scenarioHeavyScopedBackupExclusion(ctx, root, workDir, harnessPath, targetVersion)
+		}},
 		{"重负载无关文件迁移红线", func() error { return scenarioHeavyUnrelatedLatencyRedline(ctx, root, boxExe, targetVersion) }},
 		{"迁移期早期进度闸门与写拒绝", func() error { return scenarioEarlyProgressGateAndWriteRejection(ctx, root, boxExe, targetVersion) }},
 		{"连续迁移", func() error { return scenarioContinuousMigration(ctx, workDir, harnessPath) }},

@@ -15,6 +15,8 @@ import (
 	"eucli-box/pkg/utils"
 )
 
+const persistentPortShutdownTimeout = 5 * time.Second
+
 // keyValidityChecker 是端口管理器需要的长期 Key 有效性判断。
 type keyValidityChecker interface {
 	HasValidKey() bool
@@ -222,7 +224,7 @@ func (m *PersistentPortManager) Shutdown(ctx context.Context) {
 	defer m.mu.Unlock()
 	for id := range m.servers {
 		server := m.servers[id]
-		shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(ctx, persistentPortShutdownTimeout)
 		_ = server.Shutdown(shutdownCtx)
 		cancel()
 		delete(m.servers, id)
@@ -322,7 +324,7 @@ func (m *PersistentPortManager) closePortLocked(index int) {
 	if server == nil {
 		return
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), persistentPortShutdownTimeout)
 	_ = server.Shutdown(shutdownCtx)
 	cancel()
 	delete(m.servers, m.ports[index].ID)

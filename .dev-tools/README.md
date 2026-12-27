@@ -2,11 +2,11 @@
 
 # .dev-tools：开发工具区
 
-所有长期开发工具的统一位置（独立 Go 模块 `devtools`，由仓库根 `go.work` 纳入），与产品源码分离：
+所有长期开发工具的统一位置（独立 Go 模块 `devtools`，由仓库根 `go.work` 纳入，配套独立 `.dev-tools/.golangci.yml`），与产品源码分离：
 
 - 一个工具一个文件夹，各自自带独立 `README.md`；运行产物（本体、临时目录、缓存）一律落位于工具运行区，不进入 Git。
 - `adapter.toml`（契约 4）：供 `eucli-cf` 在开分支时按 `launch/launch.example.json` 渲染生成本分支专用的 `launch/launch.local.json`。
-- `run-action.sh`：Linux 动作执行器，直接读取仓库根 `eucli-run.json` 顺序运行任意原子或组合动作（`./.dev-tools/run-action.sh --list` / `verify-static` / `verify-unit`）。
+- `cmd/run-actions`：跨平台纯 Go 动作执行器，直接读取仓库根 `eucli-run.json` 顺序运行任意原子或组合动作（`go -C .dev-tools run ./cmd/run-actions --root .. --list` / `verify-static` / `verify-fast`）。
 - 与主仓共享的导出 API 为单一事实源，改动 `pkg/*` 时须双模块验证（见 [docs/development.md](../docs/development.md)）。
 
 ## 已入住工具导航
@@ -19,9 +19,25 @@
 | [eucli-mock-llm](eucli-mock-llm/README.md) | 剧本化双协议（OpenAI 兼容 + Anthropic Messages）仿真模型上游 | 需要可控的模型回复、流式节奏、推理/工具调用与故障演练时 |
 | [eucli-version](eucli-version/README.md) | 检查与调整发布物三段式版本号及文档一致性 | 发版前核对或推进版本号时 |
 | [pack-box](pack-box/README.md) | 业务端本体（`eucli-box`）轻量化原始打包工具（`go -C .dev-tools run ./pack-box -root ..`） | 制作 `eucli-box` 原始发布 ZIP 或排查打包产物时 |
-| [ci-route](ci-route/README.md) | 重型验证默认云端 CI 路由器（核验分支已推送后自动接管/触发云端 CI，离线可用 `*-local`） | 理解 `verify-all` / `verify-instances` 默认走云端 CI 的逻辑时 |
-| [common](common/README.md) | 工具族私有共享模块与隔离运行底座 | 修改多工具共用的辅助代码或隔离底座时 |
-| [general-verification-tools](general-verification-tools/README.md) | 长期自动化验证工具专区 | 运行端到端专项验证或新增长期验证工具时 |
+| [cmd/run-actions](cmd/run-actions/README.md) | 跨平台读取 `eucli-run.json` 顺序编排薄封装动作 | 本地或云端 CI 触发组合验证入口时 |
+| [cmd/ci-route](cmd/ci-route/README.md) | 重型验证默认云端 CI 路由器（核验分支已推送后自动接管/触发云端 CI，离线可用 `*-local`） | 理解 `verify-all` / `verify-instances` 默认走云端 CI 的逻辑时 |
+| [cmd/verify-ssot](cmd/verify-ssot/README.md) | 单一事实源通用基线与跨边界一致性定制引导原子 | 校验多清单版本一致与跨边界一致性时 |
+| [cmd/verify-lint-baseline](cmd/verify-lint-baseline/README.md) | 递归多栈（Rust/TS/Python）严格 Lint 配置基线（`LINT-09/10/11`）原子 | 核对多栈严格 Lint 配置与多子包扩展覆盖时 |
+| [cmd/verify-timeout-baseline](cmd/verify-timeout-baseline/README.md) | 全仓 Go 与 JS/TS 一刀切硬编码超时基线（`AP-01`）原子 | 拦截裸写硬编码超时字面量与活性管理核查时 |
+| [cmd/verify-test-system](cmd/verify-test-system/README.md) | 测试与治理体系合规元自检原子（含 `CI-01`/`CI-02`、`SIZE-01` 与 `TPL-01`） | 校验仓库测试体系自身是否遵守全部硬规范时 |
+| [cmd/verify-repro-build](cmd/verify-repro-build/README.md) | 双目录独立缓存逐字节 SHA-256 可复现构建验收原子 | 校验 `eucli-box` 可复现构建与零污染时 |
+| [cmd/verify-benchmark](cmd/verify-benchmark/README.md) | 预热多轮中位数/P95 与基线回归性能验收原子 | 验证耗时上限或防止性能静默退化时 |
+| [common](common/README.md) | 工具族私有共享模块、隔离运行底座与跨平台支撑库 | 修改多工具共用的辅助代码或隔离底座时 |
+| [general-verification-tools](general-verification-tools/README.md) | 长期业务端到端自动化验证工具专区 | 运行端到端专项验证或新增长期验证工具时 |
+
+## 待补全专项验证占位入口
+
+| 占位入口 | 对应场景 |
+| --- | --- |
+| [cmd/verify-subprocess-safety](cmd/verify-subprocess-safety/README.md) | 子进程限流与进程树安全终止 |
+| [cmd/verify-security-policy](cmd/verify-security-policy/README.md) | 安全策略判定验证 |
+| [cmd/verify-build-cache](cmd/verify-build-cache/README.md) | 云端构建缓存配置与同仓互通 |
+| [cmd/verify-path-centralization](cmd/verify-path-centralization/README.md) | 路径与文件名函数化归口（去硬拼接） |
 
 <!-- edm-dep: .dev-tools/adapter.toml @ 4dbd26ba4783 -->
 <!-- edm-dep: .dev-tools/go.mod @ 57cb2bbfe526 -->
