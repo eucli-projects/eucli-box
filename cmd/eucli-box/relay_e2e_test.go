@@ -1240,6 +1240,22 @@ func (relayE2EUnusedSystems) ListActiveRuns(ctx context.Context) ([]types.RunSta
 	return nil, nil
 }
 
+func (relayE2EUnusedSystems) EnqueueRunInterjection(ctx context.Context, runID string, request types.RunInterjectionRequest) (types.RunInterjectionMutationResult, error) {
+	return types.RunInterjectionMutationResult{}, nil
+}
+
+func (relayE2EUnusedSystems) ListRunInterjections(ctx context.Context, runID string) (types.RunInterjectionQueueSnapshot, error) {
+	return types.RunInterjectionQueueSnapshot{}, nil
+}
+
+func (relayE2EUnusedSystems) RemoveRunInterjection(ctx context.Context, runID string, interjectionID string) (types.RunInterjectionMutationResult, error) {
+	return types.RunInterjectionMutationResult{}, nil
+}
+
+func (relayE2EUnusedSystems) ClearRunInterjections(ctx context.Context, runID string) (types.RunInterjectionMutationResult, error) {
+	return types.RunInterjectionMutationResult{}, nil
+}
+
 func (relayE2EUnusedSystems) ListAsyncToolTasks(ctx context.Context, query types.AsyncToolTaskQuery) ([]types.AsyncToolTask, error) {
 	return nil, nil
 }

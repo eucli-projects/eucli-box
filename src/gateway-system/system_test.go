@@ -1722,9 +1722,17 @@ type fakeGatewayRuntime struct {
 	runs              map[string]types.RunState
 	subscribers       []chan types.RunEvent
 	conversationImage    types.ConversationImageConfig
-	toolAutoAsync        types.ToolAutoAsyncConfig
-	toolParallelLimit    types.ToolParallelLimitConfig
-	toolParallelLimitSet bool
+	toolAutoAsync             types.ToolAutoAsyncConfig
+	toolParallelLimit         types.ToolParallelLimitConfig
+	toolParallelLimitSet      bool
+	interjectionSnapshot      types.RunInterjectionQueueSnapshot
+	interjectionMutation      types.RunInterjectionMutationResult
+	interjectionErr           error
+	lastEnqueuedRunID         string
+	lastEnqueuedReq           types.RunInterjectionRequest
+	lastRemovedRunID          string
+	lastRemovedInterjectionID string
+	lastClearedRunID          string
 }
 
 func newFakeGatewayRuntime() *fakeGatewayRuntime {
@@ -1765,6 +1773,47 @@ func (f *fakeGatewayRuntime) ListActiveRuns(ctx context.Context) ([]types.RunSta
 		}
 	}
 	return runs, nil
+}
+
+func (f *fakeGatewayRuntime) EnqueueRunInterjection(ctx context.Context, runID string, request types.RunInterjectionRequest) (types.RunInterjectionMutationResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastEnqueuedRunID = runID
+	f.lastEnqueuedReq = request
+	if f.interjectionErr != nil {
+		return types.RunInterjectionMutationResult{}, f.interjectionErr
+	}
+	return f.interjectionMutation, nil
+}
+
+func (f *fakeGatewayRuntime) ListRunInterjections(ctx context.Context, runID string) (types.RunInterjectionQueueSnapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.interjectionErr != nil {
+		return types.RunInterjectionQueueSnapshot{}, f.interjectionErr
+	}
+	return f.interjectionSnapshot, nil
+}
+
+func (f *fakeGatewayRuntime) RemoveRunInterjection(ctx context.Context, runID string, interjectionID string) (types.RunInterjectionMutationResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastRemovedRunID = runID
+	f.lastRemovedInterjectionID = interjectionID
+	if f.interjectionErr != nil {
+		return types.RunInterjectionMutationResult{}, f.interjectionErr
+	}
+	return f.interjectionMutation, nil
+}
+
+func (f *fakeGatewayRuntime) ClearRunInterjections(ctx context.Context, runID string) (types.RunInterjectionMutationResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastClearedRunID = runID
+	if f.interjectionErr != nil {
+		return types.RunInterjectionMutationResult{}, f.interjectionErr
+	}
+	return f.interjectionMutation, nil
 }
 
 func (f *fakeGatewayRuntime) ListAsyncToolTasks(ctx context.Context, query types.AsyncToolTaskQuery) ([]types.AsyncToolTask, error) {

@@ -38,6 +38,14 @@ func runtimeStateInvalid(message string, cause error) error {
 	return apperrors.Wrap(systemName, "runtime.state_invalid", message, cause)
 }
 
+func runtimeRunNotActive(message string, cause error) error {
+	return apperrors.Wrap(systemName, "runtime.run_not_active", message, cause)
+}
+
+func runtimeInterjectionUnsupported(message string, cause error) error {
+	return apperrors.Wrap(systemName, "runtime.interjection_unsupported", message, cause)
+}
+
 func errorPayloadFromError(err error, fallback string) *types.ErrorPayload {
 	if payload := apperrors.BuildErrorPayload(err); payload != nil {
 		return payload

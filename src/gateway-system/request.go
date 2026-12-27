@@ -194,6 +194,16 @@ func validateConfirmation(confirmation types.ToolConfirmation) error {
 	return nil
 }
 
+func validateRunInterjectionRequest(request types.RunInterjectionRequest) error {
+	if strings.TrimSpace(request.Message) == "" && len(request.Attachments) == 0 {
+		return gatewayInvalid("message or attachments is required", nil)
+	}
+	if _, hasCommand, err := parseRunSlashCommand(request.Message); err != nil || hasCommand {
+		return gatewayInvalid("slash commands are not supported in mid-run interjections", err)
+	}
+	return nil
+}
+
 func validateWorkspace(workspace types.Workspace) error {
 	if strings.TrimSpace(workspace.ID) == "" {
 		return gatewayInvalid("workspace id is required", nil)
