@@ -248,6 +248,8 @@ func TestStartRun_ConcurrentSameSessionCallsCoalesceAtomically(t *testing.T) {
 		UpdatedAt:  now.Add(time.Second),
 		LastActive: now.Add(time.Second),
 	}
+	blockTurn1 := make(chan struct{})
+	fakes.provider.callBlocks = []chan struct{}{blockTurn1}
 	fakes.provider.responses = []types.ModelResponse{
 		{ID: "m1", Content: "reply 1"},
 		{ID: "m2", Content: "reply 2"},
@@ -274,6 +276,7 @@ func TestStartRun_ConcurrentSameSessionCallsCoalesceAtomically(t *testing.T) {
 	}
 	close(startGate)
 	wg.Wait()
+	close(blockTurn1)
 
 	for i, err := range errs {
 		if err != nil {
