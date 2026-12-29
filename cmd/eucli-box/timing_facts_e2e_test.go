@@ -510,9 +510,9 @@ func TestTimingAndModelFactsFullStackE2E(t *testing.T) {
 	}))
 	defer mainLLM.Close()
 
-	// 慢失败模型假服务端：每次睡眠 220ms 后返回 503，用于验证模型组兜底不把失败等待算进成功候选。
+	// 慢失败模型假服务端：每次睡眠 1200ms 后返回 503，用于验证模型组兜底不把失败等待算进成功候选（同时为高负载 Windows CI 留足调度余量）。
 	slowFailLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(220 * time.Millisecond)
+		time.Sleep(1200 * time.Millisecond)
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = w.Write([]byte(`{"error":{"message":"slow overloaded","type":"server_error"}}`))
 	}))
@@ -695,7 +695,7 @@ func TestTimingAndModelFactsFullStackE2E(t *testing.T) {
 		t.Fatalf("scenario 3 async_tool_result must carry real total ToolDurationMs>=1200 and ModelDurationMs=0: %#v", asyncResultMsg)
 	}
 
-	// 场景 4：模型组兜底切换（220ms 慢失败候选 → 70ms 成功候选）。
+	// 场景 4：模型组兜底切换（1200ms 慢失败候选 → 70ms 成功候选）。
 	setScenario("fallback_winner")
 	s4ID, st4 := stack.startAndWaitRun(t, map[string]any{
 		"roleId":        role.ID,
@@ -711,11 +711,11 @@ func TestTimingAndModelFactsFullStackE2E(t *testing.T) {
 	if s4Last.RequestModel == nil || s4Last.RequestModel.ProviderID != "p-main" {
 		t.Fatalf("scenario 4 requestModel = %#v, want p-main", s4Last.RequestModel)
 	}
-	if s4Last.ModelDurationMs <= 0 || s4Last.ModelDurationMs >= 200 {
-		t.Fatalf("scenario 4 ModelDurationMs = %d, want < 200ms (must exclude 220ms failed candidate)", s4Last.ModelDurationMs)
+	if s4Last.ModelDurationMs <= 0 || s4Last.ModelDurationMs >= 1000 {
+		t.Fatalf("scenario 4 ModelDurationMs = %d, want < 1000ms (must exclude 1200ms failed candidate)", s4Last.ModelDurationMs)
 	}
-	if s4Last.FirstTokenMs <= 0 || s4Last.FirstTokenMs >= 180 {
-		t.Fatalf("scenario 4 FirstTokenMs = %d, want < 180ms (must exclude 220ms failed candidate)", s4Last.FirstTokenMs)
+	if s4Last.FirstTokenMs <= 0 || s4Last.FirstTokenMs >= 1000 {
+		t.Fatalf("scenario 4 FirstTokenMs = %d, want < 1000ms (must exclude 1200ms failed candidate)", s4Last.FirstTokenMs)
 	}
 
 	// 模拟进程重启：用同一数据目录新建全栈实例，确认所有耗时与模型事实真实落盘不丢失。

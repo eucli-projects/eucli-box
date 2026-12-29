@@ -293,8 +293,12 @@ func TestProviderPluginRecordsAllExchangesAndAlignsUpgradedProtocol(t *testing.T
 	if plugins.lastReq.Protocol != types.ProviderProtocolOpenAIResponses || plugins.lastReq.Path != "/responses" {
 		t.Fatalf("expected auto-aligned openai_responses /responses, got %+v", plugins.lastReq)
 	}
-	if !strings.Contains(string(plugins.lastReq.Body), `"prompt_cache_key":"sess-live-1"`) {
-		t.Fatalf("expected session prompt_cache_key in native Responses body, got %s", string(plugins.lastReq.Body))
+	wantCacheKey := normalizeResponsesCacheKey("sess-live-1")
+	if !strings.Contains(string(plugins.lastReq.Body), `"prompt_cache_key":"`+wantCacheKey+`"`) {
+		t.Fatalf("expected normalized session prompt_cache_key %q in native Responses body, got %s", wantCacheKey, string(plugins.lastReq.Body))
+	}
+	if plugins.lastReq.Headers["Session-Id"] != wantCacheKey || plugins.lastReq.Headers["Thread-Id"] != wantCacheKey {
+		t.Fatalf("expected Session-Id & Thread-Id headers %q forwarded to plugin, got %v", wantCacheKey, plugins.lastReq.Headers)
 	}
 
 	// 2. 非流式调用同样被记录。
@@ -324,6 +328,8 @@ func TestProviderPluginRecordsAllExchangesAndAlignsUpgradedProtocol(t *testing.T
 	}
 	if recorder.recorded[0].req.URL != "provider-plugin://openai-chatgpt/oai-legacy/responses" ||
 		recorder.recorded[0].req.Headers["X-Eucli-Protocol"] != string(types.ProviderProtocolOpenAIResponses) ||
+		recorder.recorded[0].req.Headers["Session-Id"] != wantCacheKey ||
+		recorder.recorded[0].req.Headers["Thread-Id"] != wantCacheKey ||
 		!strings.Contains(string(recorder.recorded[0].resp.Body), `"cached_tokens":3600`) {
 		t.Fatalf("unexpected recorded stream exchange: %+v", recorder.recorded[0])
 	}

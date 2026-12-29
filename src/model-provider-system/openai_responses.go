@@ -160,7 +160,8 @@ func (openAIResponsesAdapter) BuildCompleteRequest(provider types.Provider, requ
 		"stream":  request.Stream,
 		"include": []string{"reasoning.encrypted_content"},
 	}
-	if cacheKey := resolveResponsesPromptCacheKey(request.SessionID, input); cacheKey != "" {
+	cacheKey := resolveResponsesPromptCacheKey(request.SessionID, input)
+	if cacheKey != "" {
 		body["prompt_cache_key"] = cacheKey
 	}
 	if request.MaxTokens != nil && *request.MaxTokens > 0 {
@@ -197,6 +198,10 @@ func (openAIResponsesAdapter) BuildCompleteRequest(provider types.Provider, requ
 		"Authorization": "Bearer " + provider.Key,
 		"Content-Type":  "application/json",
 	}
+	if cacheKey != "" {
+		headers["Session-Id"] = cacheKey
+		headers["Thread-Id"] = cacheKey
+	}
 	if request.Stream {
 		headers["Accept"] = "text/event-stream"
 	} else {
@@ -212,12 +217,13 @@ func (openAIResponsesAdapter) BuildCompleteRequest(provider types.Provider, requ
 	}, nil
 }
 
-// resolveResponsesPromptCacheKey 为 OpenAI Responses 构造跨轮稳定的缓存路由键：
-// 优先使用内核透传的真实 SessionID；无会话上下文（如外部中转或单次微服务）时，
-// 按开场前缀（开发者指令至首条用户消息）确定性派生 UUID 形态指纹，保持跨轮稳定。
+// resolveResponsesPromptCacheKey 为 OpenAI Responses 构造跨轮稳定的 RFC 4122 UUID 缓存路由键：
+// 优先基于内核透传的真实 SessionID（已是合法 UUID 则原样保留，非 UUID 则确定性映射为 UUIDv5）；
+// 无会话上下文时，按开场前缀（开发者指令至首条用户消息）确定性派生 UUID 指纹，
+// 同时写入请求体 prompt_cache_key 与 Session-Id / Thread-Id 请求头，兼顾官方直连、订阅通道与中转站缓存亲和。
 func resolveResponsesPromptCacheKey(sessionID string, input []any) string {
-	if trimmed := strings.TrimSpace(sessionID); trimmed != "" {
-		return trimmed
+	if normalized := normalizeResponsesCacheKey(sessionID); normalized != "" {
+		return normalized
 	}
 	h := sha256.New()
 	hasUser := false
@@ -234,8 +240,49 @@ func resolveResponsesPromptCacheKey(sessionID string, input []any) string {
 	if !hasUser {
 		return ""
 	}
-	sum := hex.EncodeToString(h.Sum(nil))
-	return sum[:8] + "-" + sum[8:12] + "-" + sum[12:16] + "-" + sum[16:20] + "-" + sum[20:32]
+	return formatDeterministicUUID(h.Sum(nil))
+}
+
+func normalizeResponsesCacheKey(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if isCanonicalUUID(trimmed) {
+		return strings.ToLower(trimmed)
+	}
+	sum := sha256.Sum256([]byte("eucli-box:openai-responses:session:" + trimmed))
+	return formatDeterministicUUID(sum[:])
+}
+
+func isCanonicalUUID(raw string) bool {
+	if len(raw) != 36 {
+		return false
+	}
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if ch != '-' {
+				return false
+			}
+		default:
+			isHex := (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
+			if !isHex {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func formatDeterministicUUID(digest []byte) string {
+	var b [16]byte
+	copy(b[:], digest)
+	b[6] = (b[6] & 0x0f) | 0x50
+	b[8] = (b[8] & 0x3f) | 0x80
+	s := hex.EncodeToString(b[:])
+	return s[:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:32]
 }
 
 // openAIResponsesInput 将规范化 PromptMessage 序列映射为 OpenAI Responses 的 input 列表。
