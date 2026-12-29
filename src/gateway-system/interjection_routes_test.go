@@ -203,3 +203,50 @@ func TestRunInterjectionQueueEventForwardedOverWebSocket(t *testing.T) {
 		t.Fatalf("ws payload = %#v", received["payload"])
 	}
 }
+
+func TestStartRunRouteReturnsInterjectedDeliveryAndMapsUnsupportedError(t *testing.T) {
+	fakes := newGatewayFakes()
+	now := time.Now().UTC()
+	fakes.runtime.startState = &types.RunState{
+		ID:           "run-1",
+		RoleID:       "developer",
+		SessionID:    "sess-1",
+		Status:       types.RunStatusRunning,
+		DeliveryMode: types.RunDeliveryModeInterjected,
+		Interjection: &types.RunInterjectionMutationResult{
+			RunID:     "run-1",
+			SessionID: "sess-1",
+			Item:      &types.RunInterjectionItem{ID: "inj-1", Message: "follow up", CreatedAt: now},
+			Revision:  1,
+			Items:     []types.RunInterjectionItem{{ID: "inj-1", Message: "follow up", CreatedAt: now}},
+			UpdatedAt: now,
+		},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	system := newTestGateway(t, fakes)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/runs", strings.NewReader(`{"roleId":"developer","sessionId":"sess-1","message":"follow up"}`))
+	rec := httptest.NewRecorder()
+	system.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/runs status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Data types.RunState `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response error = %v", err)
+	}
+	if resp.Data.ID != "run-1" || resp.Data.DeliveryMode != types.RunDeliveryModeInterjected || resp.Data.Interjection == nil || resp.Data.Interjection.Item == nil || resp.Data.Interjection.Item.ID != "inj-1" {
+		t.Fatalf("response data = %#v", resp.Data)
+	}
+
+	fakes.runtime.startErr = apperrors.Wrap("agent-runtime-system", "runtime.interjection_unsupported", "compact run does not accept interjections", nil)
+	badReq := httptest.NewRequest(http.MethodPost, "/api/runs", strings.NewReader(`{"roleId":"developer","sessionId":"sess-1","message":"hi"}`))
+	badRec := httptest.NewRecorder()
+	system.Handler().ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusConflict {
+		t.Fatalf("unsupported interjection status = %d, want 409 body=%s", badRec.Code, badRec.Body.String())
+	}
+}
