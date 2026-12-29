@@ -170,11 +170,10 @@ func (s *system) startRun(ctx context.Context, record *runRecord, request types.
 	}
 	record.session = session
 	record.messageParent = assistantParent
-	record.anchorMessageID = assistantParent.ID
 	if !compactRun && runOriginMarksInputMessage(origin) {
 		markRunInputMessage(record, assistantParent)
 	}
-	markRunDependencyMessages(record, contextSession.Messages)
+	s.setRunAnchorAndDependencies(record, assistantParent.ID, contextSession.Messages)
 	if compactRun && s.hasActiveRunInDependencyPath(record) {
 		return state, types.Session{}, runtimeStateInvalid("当前分支路径仍有运行中的任务，请完成后再压缩", nil)
 	}
@@ -449,17 +448,15 @@ func (s *system) resetSessionTailRun(ctx context.Context, record *runRecord) (ty
 	contextSession = compactedContextSession(contextSession)
 	record.session = session
 	record.messageParent = assistantParent
-	record.anchorMessageID = assistantParent.ID
 	record.activeAssistantID = ""
 	resetRunTurnModelFacts(record)
 	record.ownedMessageIDs = nil
 	record.deletedMessageIDs = nil
-	record.dependencyIDs = nil
 	record.messageSnapshots = nil
 	s.discardToolConfirmations(record)
 	record.forceBranchReply = false
 	record.forceNewAssistantReply = true
-	markRunDependencyMessages(record, contextSession.Messages)
+	s.resetRunAnchorAndDependencies(record, assistantParent.ID, contextSession.Messages)
 	if err := s.setRunMessageIDs(record.runID, assistantParent.ID, assistantParent.ID); err != nil {
 		return types.Session{}, err
 	}

@@ -15,8 +15,32 @@ func (s *system) saveRunSession(ctx context.Context, record *runRecord, status t
 	if err := s.storage.SaveSessionMessages(ctx, save); err != nil {
 		return runtimeStorageFailed("failed to save session", err)
 	}
-	markRunSessionSaveAccepted(record, save)
+	s.markRunSessionSaveAccepted(record, save)
 	return nil
+}
+
+// setRunAnchorAndDependencies 在 s.mu 下登记锚点与依赖集合，确保与 runStateSnapshot /
+// hasActiveRunInDependencyPath 等跨协程只读快照严格无数据竞争。
+func (s *system) setRunAnchorAndDependencies(record *runRecord, anchorMessageID string, messages []types.Message) {
+	if record == nil {
+		return
+	}
+	s.mu.Lock()
+	record.anchorMessageID = strings.TrimSpace(anchorMessageID)
+	markRunDependencyMessages(record, messages)
+	s.mu.Unlock()
+}
+
+// resetRunAnchorAndDependencies 在 s.mu 下清空并重建锚点与依赖集合（供分支槽冲突重试使用）。
+func (s *system) resetRunAnchorAndDependencies(record *runRecord, anchorMessageID string, messages []types.Message) {
+	if record == nil {
+		return
+	}
+	s.mu.Lock()
+	record.anchorMessageID = strings.TrimSpace(anchorMessageID)
+	record.dependencyIDs = nil
+	markRunDependencyMessages(record, messages)
+	s.mu.Unlock()
 }
 
 // trackRunOwnedMessages 在自有消息落盘前先于 s.mu 下登记其标识，
@@ -146,7 +170,7 @@ func runMessageConditions(record *runRecord) []types.SessionMessageCondition {
 	return conditions
 }
 
-func markRunSessionSaveAccepted(record *runRecord, save types.SessionMessageSave) {
+func (s *system) markRunSessionSaveAccepted(record *runRecord, save types.SessionMessageSave) {
 	if record == nil {
 		return
 	}
@@ -180,15 +204,19 @@ func markRunSessionSaveAccepted(record *runRecord, save types.SessionMessageSave
 		}
 		record.messageSnapshots[messageID] = cloneRunMessageSnapshot(write.Message)
 	}
-	for _, removed := range save.Deletes {
-		messageID := strings.TrimSpace(removed.MessageID)
-		if messageID == "" {
-			continue
+	if len(save.Deletes) > 0 {
+		s.mu.Lock()
+		for _, removed := range save.Deletes {
+			messageID := strings.TrimSpace(removed.MessageID)
+			if messageID == "" {
+				continue
+			}
+			delete(record.deletedMessageIDs, messageID)
+			delete(record.ownedMessageIDs, messageID)
+			delete(record.dependencyIDs, messageID)
+			delete(record.messageSnapshots, messageID)
 		}
-		delete(record.deletedMessageIDs, messageID)
-		delete(record.ownedMessageIDs, messageID)
-		delete(record.dependencyIDs, messageID)
-		delete(record.messageSnapshots, messageID)
+		s.mu.Unlock()
 	}
 }
 
