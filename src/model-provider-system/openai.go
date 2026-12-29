@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	apperrors "eucli-box/pkg/errors"
 	"eucli-box/pkg/types"
 )
 
@@ -90,7 +91,7 @@ func providerStreamErrorMessage(event sseEvent, structuredMessage string) string
 }
 
 // providerStreamErrorDetails 组装流内错误事件的诊断细节：
-// 原始帧、可解析的 JSON 与可用的错误类型。
+// 原始帧、可解析的 JSON、可用的错误类型以及映射后的语义 HTTP 状态码（供自动重试与熔断共用）。
 func providerStreamErrorDetails(event sseEvent, errorType string) map[string]any {
 	details := map[string]any{"body": event.Data}
 	if decoded := decodeJSONBody([]byte(event.Data)); decoded != nil {
@@ -98,6 +99,9 @@ func providerStreamErrorDetails(event sseEvent, errorType string) map[string]any
 	}
 	if errorType = strings.TrimSpace(errorType); errorType != "" {
 		details["type"] = errorType
+		if status, ok := apperrors.SemanticStatusCodeForProviderErrorType(errorType); ok {
+			details["statusCode"] = status
+		}
 	}
 	return details
 }

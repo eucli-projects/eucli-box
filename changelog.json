@@ -2,6 +2,13 @@
   "schemaVersion": 1,
   "entries": [
     {
+      "version": "0.1.46",
+      "date": "2026-12-29",
+      "changes": [
+        "修复流式传输中途收到上游偶发错误事件（如 OpenAI server_error / rate_limit_exceeded、Anthropic overloaded_error / api_error）未触发自动重试的问题：统一在错误语义层将流内服务端异常/过载/限流/超时映射为等价 HTTP 状态码，使运行时自动回滚重试与模型组熔断兜底共用同一套真相源"
+      ]
+    },
+    {
       "version": "0.1.45",
       "date": "2026-12-29",
       "changes": [
