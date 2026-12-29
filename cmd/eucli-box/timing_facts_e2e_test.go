@@ -407,6 +407,61 @@ func writeSSE(w http.ResponseWriter, flusher http.Flusher, payload string) {
 	flusher.Flush()
 }
 
+func waitStreamStage(ctx context.Context, ch <-chan struct{}) {
+	if ch == nil {
+		return
+	}
+	select {
+	case <-ch:
+	case <-ctx.Done():
+	}
+}
+
+func watchScenario1StreamStages(t *testing.T, rt agentruntime.System) (<-chan struct{}, <-chan struct{}, func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	events, unsubscribe, err := rt.Subscribe(ctx)
+	if err != nil {
+		cancel()
+		t.Fatalf("Subscribe() error = %v", err)
+	}
+	rCh := make(chan struct{})
+	tCh := make(chan struct{})
+	var rOnce, tOnce sync.Once
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ev, ok := <-events:
+				if !ok {
+					return
+				}
+				if ev.Type != "assistant_message_delta" {
+					continue
+				}
+				delta, ok := ev.Payload.(types.RunMessageDelta)
+				if !ok {
+					continue
+				}
+				if delta.ReasoningDelta != "" {
+					rOnce.Do(func() { close(rCh) })
+				}
+				if delta.ContentDelta != "" {
+					tOnce.Do(func() { close(tCh) })
+				}
+			}
+		}
+	}()
+	return rCh, tCh, func() {
+		cancel()
+		unsubscribe()
+		<-done
+	}
+}
+
 // TestTimingAndModelFactsFullStackE2E 串联真实网关、真实存储、真实模型供应商、真实编译工具进程
 // 与真实 HTTP SSE 假模型服务，验证：
 //  1. 流式思考+正文：首字、思考、输出、总耗时、缓存率、上下文与实际模型完整落盘并跨重启保留；
@@ -422,9 +477,11 @@ func TestTimingAndModelFactsFullStackE2E(t *testing.T) {
 	installTimingE2EProbe(t, toolBodiesRoot, probeBin)
 
 	var (
-		mu           sync.Mutex
-		scenario     string
-		scenarioTurn int
+		mu              sync.Mutex
+		scenario        string
+		scenarioTurn    int
+		s1ReasoningSeen <-chan struct{}
+		s1TextSeen      <-chan struct{}
 	)
 	setScenario := func(name string) {
 		mu.Lock()
@@ -439,6 +496,8 @@ func TestTimingAndModelFactsFullStackE2E(t *testing.T) {
 		sc := scenario
 		turn := scenarioTurn
 		scenarioTurn++
+		rSeen := s1ReasoningSeen
+		tSeen := s1TextSeen
 		mu.Unlock()
 
 		flusher, _ := w.(http.Flusher)
@@ -447,10 +506,14 @@ func TestTimingAndModelFactsFullStackE2E(t *testing.T) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			time.Sleep(60 * time.Millisecond)
 			writeSSE(w, flusher, `{"id":"c1","choices":[{"delta":{"reasoning_content":"先分析"}}]}`)
+			// 等运行时完成首帧落盘并真正消费思考段后，再发第二帧思考，避免 Windows 磁盘 I/O 抖动把后续正文帧全部挤进同一批次。
+			waitStreamStage(r.Context(), rSeen)
 			time.Sleep(60 * time.Millisecond)
 			writeSSE(w, flusher, `{"id":"c1","choices":[{"delta":{"reasoning_content":"再作答"}}]}`)
 			time.Sleep(40 * time.Millisecond)
 			writeSSE(w, flusher, `{"id":"c1","choices":[{"delta":{"content":"答案是"}}]}`)
+			// 同理等运行时真正记录正文首帧时刻后再隔 60ms 发尾帧，确保正文分片耗时不受调度抖动坍塌为 0。
+			waitStreamStage(r.Context(), tSeen)
 			time.Sleep(60 * time.Millisecond)
 			writeSSE(w, flusher, `{"id":"c1","choices":[{"delta":{"content":"42"}}]}`)
 			writeSSE(w, flusher, `{"id":"c1","choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":200,"total_tokens":1200,"prompt_tokens_details":{"cached_tokens":900}}}`)
@@ -585,8 +648,14 @@ func TestTimingAndModelFactsFullStackE2E(t *testing.T) {
 	}
 
 	// 场景 1：流式思考 + 多帧正文。
+	rSeen, tSeen, stopS1Watch := watchScenario1StreamStages(t, stack.runtime)
+	mu.Lock()
+	s1ReasoningSeen = rSeen
+	s1TextSeen = tSeen
+	mu.Unlock()
 	setScenario("streaming_reasoning_text")
 	s1ID, st1 := stack.startAndWaitRun(t, map[string]any{"roleId": role.ID, "message": "讲讲答案", "stream": true})
+	stopS1Watch()
 	if st1.Status != types.RunStatusCompleted {
 		t.Fatalf("scenario 1 status=%s reason=%s", st1.Status, st1.Reason)
 	}
