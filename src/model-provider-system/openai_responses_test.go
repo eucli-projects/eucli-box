@@ -89,8 +89,43 @@ func TestOpenAIResponsesBuildCompleteRequestPrefixCacheAndDeveloperRole(t *testi
 	if _, hasTopInstructions := body["instructions"]; hasTopInstructions {
 		t.Fatalf("system prompt must be placed as leading developer message in input, NOT top-level instructions (GPT-6.2/6.3 appends instructions uncached)")
 	}
-	if body["prompt_cache_key"] != "session-abc-123" {
-		t.Fatalf("prompt_cache_key = %v, want session-abc-123", body["prompt_cache_key"])
+	cacheKey, _ := body["prompt_cache_key"].(string)
+	if !isCanonicalUUIDForTest(cacheKey) {
+		t.Fatalf("prompt_cache_key = %q, want canonical 36-char RFC 4122 UUID derived from SessionID", cacheKey)
+	}
+	if httpReq.Headers["Session-Id"] != cacheKey || httpReq.Headers["Thread-Id"] != cacheKey {
+		t.Fatalf("expected Session-Id and Thread-Id headers equal to prompt_cache_key %q, got headers=%v", cacheKey, httpReq.Headers)
+	}
+	// 同一个非 UUID SessionID 跨轮必须稳定映射到完全相同的 UUID；不同 SessionID 映射结果必须不同。
+	sameSessionReq, err := adapter.BuildCompleteRequest(provider, req, 30_000)
+	if err != nil {
+		t.Fatalf("sameSessionReq BuildCompleteRequest: %v", err)
+	}
+	if sameSessionReq.Headers["Session-Id"] != cacheKey {
+		t.Fatalf("expected deterministic Session-Id for same SessionID, got %q vs %q", sameSessionReq.Headers["Session-Id"], cacheKey)
+	}
+	otherSession := req
+	otherSession.SessionID = "session-other-999"
+	otherSessionReq, err := adapter.BuildCompleteRequest(provider, otherSession, 30_000)
+	if err != nil {
+		t.Fatalf("otherSessionReq BuildCompleteRequest: %v", err)
+	}
+	if otherSessionReq.Headers["Session-Id"] == cacheKey || !isCanonicalUUIDForTest(otherSessionReq.Headers["Session-Id"]) {
+		t.Fatalf("expected distinct UUID for different SessionID, got %q vs %q", otherSessionReq.Headers["Session-Id"], cacheKey)
+	}
+	// 本身已是合法 UUID 的 SessionID 原样保留。
+	uuidSession := req
+	uuidSession.SessionID = "00000000-0000-4000-8000-000000000001"
+	uuidSessionReq, err := adapter.BuildCompleteRequest(provider, uuidSession, 30_000)
+	if err != nil {
+		t.Fatalf("uuidSessionReq BuildCompleteRequest: %v", err)
+	}
+	var uuidBody map[string]any
+	_ = json.Unmarshal(uuidSessionReq.Body, &uuidBody)
+	if uuidBody["prompt_cache_key"] != uuidSession.SessionID ||
+		uuidSessionReq.Headers["Session-Id"] != uuidSession.SessionID ||
+		uuidSessionReq.Headers["Thread-Id"] != uuidSession.SessionID {
+		t.Fatalf("expected valid UUID SessionID preserved verbatim, got body=%v headers=%v", uuidBody["prompt_cache_key"], uuidSessionReq.Headers)
 	}
 	if body["store"] != false || body["stream"] != true {
 		t.Fatalf("store/stream = (%v, %v), want (false, true)", body["store"], body["stream"])
@@ -147,9 +182,33 @@ func TestOpenAIResponsesBuildCompleteRequestPrefixCacheAndDeveloperRole(t *testi
 	_ = json.Unmarshal(httpReq2.Body, &b2)
 	k1, _ := b1["prompt_cache_key"].(string)
 	k2, _ := b2["prompt_cache_key"].(string)
-	if k1 == "" || k1 != k2 {
-		t.Fatalf("expected identical derived prompt_cache_key across turns, got %q vs %q", k1, k2)
+	if !isCanonicalUUIDForTest(k1) || k1 != k2 {
+		t.Fatalf("expected identical derived UUID prompt_cache_key across turns, got %q vs %q", k1, k2)
 	}
+	if httpReq1.Headers["Session-Id"] != k1 || httpReq1.Headers["Thread-Id"] != k1 ||
+		httpReq2.Headers["Session-Id"] != k2 || httpReq2.Headers["Thread-Id"] != k2 {
+		t.Fatalf("expected sessionless turns to carry matching Session-Id/Thread-Id headers, got h1=%v h2=%v", httpReq1.Headers, httpReq2.Headers)
+	}
+}
+
+func isCanonicalUUIDForTest(v string) bool {
+	if len(v) != 36 {
+		return false
+	}
+	for i, ch := range v {
+		switch i {
+		case 8, 13, 18, 23:
+			if ch != '-' {
+				return false
+			}
+		default:
+			isLowerHex := (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')
+			if !isLowerHex {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func TestOpenAIResponsesStreamParserAndCacheRate(t *testing.T) {
