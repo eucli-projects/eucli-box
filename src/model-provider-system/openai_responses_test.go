@@ -52,8 +52,8 @@ func TestOpenAIResponsesBuildCompleteRequestPrefixCacheAndDeveloperRole(t *testi
 				Role:    "assistant",
 				Content: "先查一下工具",
 				Parts: []types.MessagePart{
-					{Type: "reasoning", Source: "op", Text: "内部推理摘要", Data: "enc_reasoning_xyz"},
-					{Type: "reasoning", Source: "an", Text: "其他协议推理不应泄露", Data: "enc_anthropic_other"},
+					{Type: "reasoning", Source: types.ReasoningSourceOpenAIResponses, Text: "内部推理摘要", Data: "enc_reasoning_xyz"},
+					{Type: "reasoning", Source: types.ReasoningSourceAnthropic, Text: "其他协议推理不应泄露", Data: "enc_anthropic_other"},
 					{
 						Type:     "tool",
 						CallID:   "call_1",
@@ -253,7 +253,7 @@ func TestOpenAIResponsesStreamParserAndCacheRate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Finish() error = %v", err)
 	}
-	if res.ID != "resp_stream_1" || res.Content != "你好世界" || res.Reasoning != "分析中..." || res.ReasoningData != "enc_stream_99" || res.ReasoningSource != "op" {
+	if res.ID != "resp_stream_1" || res.Content != "你好世界" || res.Reasoning != "分析中..." || res.ReasoningData != "enc_stream_99" || res.ReasoningSource != types.ReasoningSourceOpenAIResponses {
 		t.Fatalf("unexpected parsed response: %+v", res)
 	}
 	if len(res.ToolIntents) != 1 || res.ToolIntents[0].ID != "call_w1" || res.ToolIntents[0].ToolName != "get_weather" || res.ToolIntents[0].Arguments["city"] != "Tokyo" {
@@ -298,7 +298,7 @@ func TestOpenAIResponsesParseCompleteResponseAndListModels(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseCompleteResponse() error = %v", err)
 	}
-	if res.ID != "resp_sync_1" || res.Content != "最终回答" || res.Reasoning != "同步思考" || res.ReasoningData != "enc_sync_77" || res.ReasoningSource != "op" {
+	if res.ID != "resp_sync_1" || res.Content != "最终回答" || res.Reasoning != "同步思考" || res.ReasoningData != "enc_sync_77" || res.ReasoningSource != types.ReasoningSourceOpenAIResponses {
 		t.Fatalf("unexpected sync response: %+v", res)
 	}
 	if len(res.ToolIntents) != 1 || res.ToolIntents[0].ID != "call_sync_1" || res.ToolIntents[0].ToolName != "ping" {

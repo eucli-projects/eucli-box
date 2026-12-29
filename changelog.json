@@ -2,6 +2,14 @@
   "schemaVersion": 1,
   "entries": [
     {
+      "version": "0.1.49",
+      "date": "2026-12-30",
+      "changes": [
+        "重构多协议与跨供应商历史思维链隔离机制（单一事实源 + 协议源与供应商/模型双层隔离）：将 OpenAI Responses 思维链来源独立为 op_resp 与 OpenAI Chat Completions（op）彻底解耦，移除 Chat Completions 协议下非法的 object 形态 reasoning.encrypted_content 字段，根治从 GPT 订阅切换至 OpenAI 兼容 API 时触发 400 Invalid input: expected string, received object 的问题（并对既有已落盘旧会话保持无缝读时兼容）",
+        "运行时组装提示词透传每条历史消息的产出来源（Origin），在跨供应商、跨模型或模型组兜底切换成员时自动剥离异源签名与密文；同步修复 Anthropic 历史思考块无签名误发、redacted_thinking 误并入 thinking 块及多思考块丢失问题，并补齐跨协议 developer 角色归一、空助手轮次清理与工具调用 ID 合规映射"
+      ]
+    },
+    {
       "version": "0.1.48",
       "date": "2026-12-29",
       "changes": [

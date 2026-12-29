@@ -170,6 +170,17 @@ const (
 	ModelToolChoiceTool = "tool"
 )
 
+// ReasoningSource 标识一条历史思维链产出的线缆协议来源（单一事实源），
+// 用于跨协议严格隔离，避免不同协议的加密载体或专有字段互相串味：
+//   - an      ：Anthropic Messages（thinking / redacted_thinking）
+//   - op      ：OpenAI Chat Completions（reasoning_content 明文）
+//   - op_resp ：OpenAI Responses（reasoning.encrypted_content 加密体与摘要）
+const (
+	ReasoningSourceAnthropic       = "an"
+	ReasoningSourceOpenAIChat      = "op"
+	ReasoningSourceOpenAIResponses = "op_resp"
+)
+
 // ModelToolChoice 是跨协议归一的工具选择约束：
 //   - auto：模型自行决定是否调用工具
 //   - none：禁止调用工具

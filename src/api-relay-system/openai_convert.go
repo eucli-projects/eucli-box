@@ -65,9 +65,8 @@ type openAIContentBlock struct {
 
 const openAIImageURLUnsupportedMessage = "only base64 image data URLs are supported"
 
-// openAIReasoningSource 是 OpenAI 协议思维链在统一片段模型中的来源标记，
-// 与 model-provider-system 的 "op" 隔离约定完全一致。
-const openAIReasoningSource = "op"
+// openAIReasoningSource 复用 types 里的单一事实源标记。
+const openAIReasoningSource = types.ReasoningSourceOpenAIChat
 
 // convertOpenAIRequest 把已解码的 OpenAI 请求转换为统一模型请求。
 // 坐标与流式开关由调用方在解析暴露模型后补齐。

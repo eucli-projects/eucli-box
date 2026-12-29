@@ -149,7 +149,7 @@ func normalizeResponsesDefaultEffort(raw string) types.ReasoningEffort {
 }
 
 func (openAIResponsesAdapter) BuildCompleteRequest(provider types.Provider, request types.ModelRequest, timeout int64) (types.HTTPRequest, error) {
-	input, err := openAIResponsesInput(request.Messages)
+	input, err := openAIResponsesInput(request.Messages, reasoningTargetForRequest(types.ProviderProtocolOpenAIResponses, request))
 	if err != nil {
 		return types.HTTPRequest{}, err
 	}
@@ -288,8 +288,9 @@ func formatDeterministicUUID(digest []byte) string {
 // openAIResponsesInput 将规范化 PromptMessage 序列映射为 OpenAI Responses 的 input 列表。
 // 系统/开发者提示词直接留在 input 前置位作为 developer 消息（而非顶层 instructions），
 // 以适配 GPT-6.2/6.3+ 顶层 instructions 后置不进缓存的官方机制。
-func openAIResponsesInput(messages []types.PromptMessage) ([]any, error) {
+func openAIResponsesInput(messages []types.PromptMessage, target reasoningReplayTarget) ([]any, error) {
 	items := make([]any, 0, len(messages))
+	idNorm := newToolCallIDNormalizer(types.ProviderProtocolOpenAIResponses)
 	for _, message := range messages {
 		role := strings.ToLower(strings.TrimSpace(message.Role))
 		switch role {
@@ -304,7 +305,7 @@ func openAIResponsesInput(messages []types.PromptMessage) ([]any, error) {
 				})
 			}
 		case "assistant":
-			assistantItems, err := openAIResponsesAssistantItems(message)
+			assistantItems, err := openAIResponsesAssistantItems(message, target, idNorm)
 			if err != nil {
 				return nil, err
 			}
@@ -323,7 +324,7 @@ func openAIResponsesInput(messages []types.PromptMessage) ([]any, error) {
 	return items, nil
 }
 
-func openAIResponsesAssistantItems(message types.PromptMessage) ([]any, error) {
+func openAIResponsesAssistantItems(message types.PromptMessage, target reasoningReplayTarget, idNorm *toolCallIDNormalizer) ([]any, error) {
 	toolParts := promptToolParts(message)
 	if len(toolParts) > 0 {
 		if err := requireToolResults(toolParts); err != nil {
@@ -331,20 +332,8 @@ func openAIResponsesAssistantItems(message types.PromptMessage) ([]any, error) {
 		}
 	}
 	items := make([]any, 0, 2+len(toolParts)*2)
-	if part, ok := firstPromptReasoningPartForSource(message, "op"); ok {
-		if enc := strings.TrimSpace(part.Data); enc != "" {
-			reasoningItem := map[string]any{
-				"type":              "reasoning",
-				"encrypted_content": enc,
-				"summary":           []any{},
-			}
-			if summary := promptReasoningTextForSource(message, "op"); summary != "" {
-				reasoningItem["summary"] = []map[string]any{
-					{"type": "summary_text", "text": summary},
-				}
-			}
-			items = append(items, reasoningItem)
-		}
+	if reasoningItem, ok := openAIResponsesReasoningItemForReplay(message, target); ok {
+		items = append(items, reasoningItem)
 	}
 	if strings.TrimSpace(message.Content) != "" {
 		items = append(items, map[string]any{
@@ -362,7 +351,7 @@ func openAIResponsesAssistantItems(message types.PromptMessage) ([]any, error) {
 		}
 		items = append(items, map[string]any{
 			"type":      "function_call",
-			"call_id":   part.CallID,
+			"call_id":   idNorm.Normalize(part.CallID),
 			"name":      part.ToolName,
 			"arguments": args,
 		})
@@ -373,12 +362,12 @@ func openAIResponsesAssistantItems(message types.PromptMessage) ([]any, error) {
 		}
 		items = append(items, map[string]any{
 			"type":    "function_call_output",
-			"call_id": part.CallID,
+			"call_id": idNorm.Normalize(part.CallID),
 			"output":  toolResultText(part),
 		})
 	}
 	if len(message.ToolImages) > 0 {
-		items = append(items, openAIResponsesToolImagesItem(toolParts, message.ToolImages))
+		items = append(items, openAIResponsesToolImagesItem(toolParts, message.ToolImages, idNorm))
 	}
 	return items, nil
 }
@@ -402,12 +391,12 @@ func openAIResponsesUserParts(message types.PromptMessage) []map[string]any {
 	return parts
 }
 
-func openAIResponsesToolImagesItem(toolParts []types.MessagePart, images []types.PromptToolImage) map[string]any {
+func openAIResponsesToolImagesItem(toolParts []types.MessagePart, images []types.PromptToolImage, idNorm *toolCallIDNormalizer) map[string]any {
 	parts := make([]map[string]any, 0, len(images)*2)
 	for _, image := range images {
 		parts = append(parts, map[string]any{
 			"type": "input_text",
-			"text": toolImageAnchorText(toolNameForCall(toolParts, image.CallID), image.CallID, image.AttachmentID),
+			"text": toolImageAnchorText(toolNameForCall(toolParts, image.CallID), idNorm.Normalize(image.CallID), image.AttachmentID),
 		})
 		if placeholder := strings.TrimSpace(image.Placeholder); placeholder != "" {
 			parts = append(parts, map[string]any{"type": "input_text", "text": placeholder})
@@ -552,7 +541,7 @@ func (openAIResponsesAdapter) ParseCompleteResponse(response types.HTTPResponse)
 	result.Content = contentBuf.String()
 	result.Reasoning = reasoningBuf.String()
 	if strings.TrimSpace(result.Reasoning) != "" || strings.TrimSpace(result.ReasoningData) != "" {
-		result.ReasoningSource = "op"
+		result.ReasoningSource = types.ReasoningSourceOpenAIResponses
 	}
 	return result, nil
 }
@@ -614,7 +603,7 @@ func (p *openAIResponsesStreamParser) Finish(response types.HTTPResponse) (types
 		CreatedAt:          p.createdAt,
 	}
 	if strings.TrimSpace(result.Reasoning) != "" || strings.TrimSpace(result.ReasoningData) != "" {
-		result.ReasoningSource = "op"
+		result.ReasoningSource = types.ReasoningSourceOpenAIResponses
 	}
 	for _, builder := range p.toolOrder {
 		if builder == nil || strings.TrimSpace(builder.name) == "" {
@@ -738,7 +727,7 @@ func (p *openAIResponsesStreamParser) acceptReasoningTextDelta(payload map[strin
 		Type:            types.ModelStreamEventReasoningDelta,
 		ReasoningDelta:  delta,
 		Reasoning:       p.reasoning.String(),
-		ReasoningSource: "op",
+		ReasoningSource: types.ReasoningSourceOpenAIResponses,
 		ReasoningData:   p.reasoningData,
 		CreatedAt:       time.Now().UTC(),
 	})
@@ -800,7 +789,7 @@ func (p *openAIResponsesStreamParser) acceptOutputItemDone(payload map[string]an
 		return p.onEvent(types.ModelStreamEvent{
 			Type:            types.ModelStreamEventReasoningDelta,
 			Reasoning:       p.reasoning.String(),
-			ReasoningSource: "op",
+			ReasoningSource: types.ReasoningSourceOpenAIResponses,
 			ReasoningData:   p.reasoningData,
 			CreatedAt:       time.Now().UTC(),
 		})

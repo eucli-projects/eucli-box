@@ -11,9 +11,12 @@ type PromptMessage struct {
 	// ToolImages 是随工具结果一起发给模型的产物图片只读视图：
 	// 只由提示词组装链路填充，不落盘；每张图与一次工具调用配对。
 	ToolImages []PromptToolImage `json:"toolImages,omitempty"`
-	Order      int               `json:"order"`
-	CreatedAt  time.Time         `json:"createdAt"`
-	UpdatedAt  time.Time         `json:"updatedAt"`
+	// Origin 记录产出这条历史消息的实际供应商与模型（只读视图，不落盘），
+	// 供协议适配层判断思维链与加密签名/密文是否同源，避免跨供应商、跨模型或模型组切线时串用异源载体。
+	Origin    *RequestModel `json:"origin,omitempty"`
+	Order     int           `json:"order"`
+	CreatedAt time.Time     `json:"createdAt"`
+	UpdatedAt time.Time     `json:"updatedAt"`
 }
 
 type PromptImage struct {

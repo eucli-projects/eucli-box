@@ -216,7 +216,11 @@ func (anthropicAdapter) ParseListModelsResponse(response types.HTTPResponse) ([]
 }
 
 func (a anthropicAdapter) BuildCompleteRequest(provider types.Provider, request types.ModelRequest, timeout int64) (types.HTTPRequest, error) {
-	messages, systemText, err := anthropicMessages(request.Messages)
+	protocol := types.ProviderProtocolAnthropicLatest
+	if a.thinking.mode == anthropicThinkingBudget {
+		protocol = types.ProviderProtocolAnthropicLegacy
+	}
+	messages, systemText, err := anthropicMessages(request.Messages, reasoningTargetForRequest(protocol, request))
 	if err != nil {
 		return types.HTTPRequest{}, err
 	}
@@ -295,7 +299,7 @@ func (p *anthropicStreamParser) Finish(response types.HTTPResponse) (types.Model
 	if err := anthropicStopReasonError(p.stopReason, anthropicOutputTokens(p.usage), anthropicThinkingTokens(p.usage)); err != nil {
 		return types.ModelResponse{}, err
 	}
-	result := types.ModelResponse{ID: p.id, Content: p.content.String(), Reasoning: p.reasoning.String(), ReasoningSource: "an", ReasoningSignature: p.reasoningSignature, ReasoningData: p.reasoningData, Usage: anthropicTokenUsage(p.usage), CacheRate: anthropicCacheRate(p.usage), ContextTokens: anthropicContextTokens(p.usage), ContextTotalTokens: anthropicContextTotalTokens(p.usage), Raw: response.Body, CreatedAt: p.createdAt}
+	result := types.ModelResponse{ID: p.id, Content: p.content.String(), Reasoning: p.reasoning.String(), ReasoningSource: types.ReasoningSourceAnthropic, ReasoningSignature: p.reasoningSignature, ReasoningData: p.reasoningData, Usage: anthropicTokenUsage(p.usage), CacheRate: anthropicCacheRate(p.usage), ContextTokens: anthropicContextTokens(p.usage), ContextTotalTokens: anthropicContextTotalTokens(p.usage), Raw: response.Body, CreatedAt: p.createdAt}
 	indexes := make([]int, 0, len(p.toolUses))
 	for index := range p.toolUses {
 		indexes = append(indexes, index)
@@ -399,7 +403,7 @@ func (p *anthropicStreamParser) acceptRedactedThinking(data string) error {
 	if p.reasoningData == "" || p.onEvent == nil {
 		return nil
 	}
-	return p.onEvent(types.ModelStreamEvent{Type: types.ModelStreamEventReasoningDelta, Reasoning: p.reasoning.String(), ReasoningSource: "an", ReasoningSignature: p.reasoningSignature, ReasoningData: p.reasoningData, CreatedAt: time.Now().UTC()})
+	return p.onEvent(types.ModelStreamEvent{Type: types.ModelStreamEventReasoningDelta, Reasoning: p.reasoning.String(), ReasoningSource: types.ReasoningSourceAnthropic, ReasoningSignature: p.reasoningSignature, ReasoningData: p.reasoningData, CreatedAt: time.Now().UTC()})
 }
 
 // acceptToolUseStart 登记一次工具调用并发出起始增量事件。
@@ -457,7 +461,7 @@ func (p *anthropicStreamParser) acceptSignatureDelta(signature string) error {
 	if p.onEvent == nil {
 		return nil
 	}
-	return p.onEvent(types.ModelStreamEvent{Type: types.ModelStreamEventReasoningDelta, Reasoning: p.reasoning.String(), ReasoningSource: "an", ReasoningSignature: p.reasoningSignature, ReasoningData: p.reasoningData, CreatedAt: time.Now().UTC()})
+	return p.onEvent(types.ModelStreamEvent{Type: types.ModelStreamEventReasoningDelta, Reasoning: p.reasoning.String(), ReasoningSource: types.ReasoningSourceAnthropic, ReasoningSignature: p.reasoningSignature, ReasoningData: p.reasoningData, CreatedAt: time.Now().UTC()})
 }
 
 // acceptInputJSONDelta 累积工具参数增量并实时通知调用方。
@@ -531,7 +535,7 @@ func (p *anthropicStreamParser) appendReasoning(delta string) error {
 	if p.onEvent == nil {
 		return nil
 	}
-	return p.onEvent(types.ModelStreamEvent{Type: types.ModelStreamEventReasoningDelta, ReasoningDelta: delta, Reasoning: p.reasoning.String(), ReasoningSource: "an", ReasoningSignature: p.reasoningSignature, ReasoningData: p.reasoningData, CreatedAt: time.Now().UTC()})
+	return p.onEvent(types.ModelStreamEvent{Type: types.ModelStreamEventReasoningDelta, ReasoningDelta: delta, Reasoning: p.reasoning.String(), ReasoningSource: types.ReasoningSourceAnthropic, ReasoningSignature: p.reasoningSignature, ReasoningData: p.reasoningData, CreatedAt: time.Now().UTC()})
 }
 
 func (anthropicAdapter) ParseCompleteResponse(response types.HTTPResponse) (types.ModelResponse, error) {
@@ -575,56 +579,35 @@ func (anthropicAdapter) ParseCompleteResponse(response types.HTTPResponse) (type
 			}
 		case "redacted_thinking":
 			result.ReasoningData = strings.TrimSpace(item.Data)
-			result.ReasoningSource = "an"
+			result.ReasoningSource = types.ReasoningSourceAnthropic
 		case "tool_use":
 			result.ToolIntents = append(result.ToolIntents, types.ToolIntent{ID: item.ID, ToolName: item.Name, Arguments: item.Input, CreatedAt: createdAt})
 		}
 	}
 	if strings.TrimSpace(result.Reasoning) != "" || strings.TrimSpace(result.ReasoningSignature) != "" || strings.TrimSpace(result.ReasoningData) != "" {
-		result.ReasoningSource = "an"
+		result.ReasoningSource = types.ReasoningSourceAnthropic
 	}
 	return result, nil
 }
 
-func anthropicMessages(messages []types.PromptMessage) ([]map[string]any, string, error) {
+func anthropicMessages(messages []types.PromptMessage, target reasoningReplayTarget) ([]map[string]any, string, error) {
 	converted := make([]map[string]any, 0, len(messages))
+	idNorm := newToolCallIDNormalizer(types.ProviderProtocolAnthropicLatest)
 	systemText := ""
 	for _, message := range messages {
-		switch message.Role {
-		case "system":
+		switch strings.ToLower(strings.TrimSpace(message.Role)) {
+		case "system", "developer":
 			if systemText == "" {
 				systemText = message.Content
 			} else {
 				systemText += "\n\n" + message.Content
 			}
 		case "user", "assistant":
-			toolParts := promptToolParts(message)
-			if message.Role == "assistant" && len(toolParts) > 0 {
-				if err := requireToolResults(toolParts); err != nil {
-					return nil, "", err
-				}
-				content, err := anthropicAssistantToolContent(message, toolParts)
-				if err != nil {
-					return nil, "", err
-				}
-				converted = append(converted, map[string]any{"role": "assistant", "content": appendAnthropicReasoningContent(content, message)})
-				resultBlocks, err := anthropicToolResultBlocks(toolParts, message.ToolImages)
-				if err != nil {
-					return nil, "", err
-				}
-				if len(resultBlocks) > 0 {
-					converted = append(converted, map[string]any{"role": "user", "content": resultBlocks})
-				}
-				continue
-			}
-			content, err := anthropicMessageContent(message)
+			items, err := anthropicConversationItems(message, target, idNorm)
 			if err != nil {
 				return nil, "", err
 			}
-			if message.Role == "assistant" {
-				content = appendAnthropicReasoningContent(content, message)
-			}
-			converted = append(converted, map[string]any{"role": message.Role, "content": content})
+			converted = append(converted, items...)
 		default:
 			return nil, "", providerInvalid("Anthropic messages only support system, user, and assistant roles", nil)
 		}
@@ -632,50 +615,71 @@ func anthropicMessages(messages []types.PromptMessage) ([]map[string]any, string
 	return converted, systemText, nil
 }
 
-// appendAnthropicReasoningContent 把 Anthropic 自己的思维链回传为 thinking 块。
-// 明文与签名必须同源：两者都只取 source 为 "an" 的片段，别家的思考一概不搬，
-// 否则 Claude 会把别家的思路当成自己的，且明文与签名互相对不上。
-// 该消息没有任何 "an" 来源的思维链记录时直接返回原 content，不伪造 thinking 块。
-// 只有加密数据而没有明文与签名时，它是 redacted_thinking 载体，按原形态回传。
-func appendAnthropicReasoningContent(content any, message types.PromptMessage) any {
-	thinkingText := promptReasoningTextForSource(message, "an")
-	carrierPart, hasCarrier := firstPromptReasoningPartForSource(message, "an")
-	if thinkingText == "" && !hasCarrier {
-		return content
-	}
-	signature := strings.TrimSpace(carrierPart.Signature)
-	data := strings.TrimSpace(carrierPart.Data)
-	var block map[string]any
-	if thinkingText == "" && signature == "" && data != "" {
-		block = map[string]any{"type": "redacted_thinking", "data": data}
-	} else {
-		block = map[string]any{"type": "thinking", "thinking": thinkingText}
-		if signature != "" {
-			block["signature"] = signature
+func anthropicConversationItems(message types.PromptMessage, target reasoningReplayTarget, idNorm *toolCallIDNormalizer) ([]map[string]any, error) {
+	toolParts := promptToolParts(message)
+	if message.Role == "assistant" && len(toolParts) > 0 {
+		if err := requireToolResults(toolParts); err != nil {
+			return nil, err
 		}
-		if data != "" {
-			block["data"] = data
+		content, err := anthropicAssistantToolContent(message, toolParts, idNorm)
+		if err != nil {
+			return nil, err
 		}
+		items := []map[string]any{
+			{"role": "assistant", "content": appendAnthropicReasoningContent(content, message, target)},
+		}
+		resultBlocks, err := anthropicToolResultBlocks(toolParts, message.ToolImages, idNorm)
+		if err != nil {
+			return nil, err
+		}
+		if len(resultBlocks) > 0 {
+			items = append(items, map[string]any{"role": "user", "content": resultBlocks})
+		}
+		return items, nil
 	}
-	blocks, ok := content.([]map[string]any)
-	if ok {
-		return append([]map[string]any{block}, blocks...)
+	content, err := anthropicMessageContent(message)
+	if err != nil {
+		return nil, err
 	}
-	// content is a plain string (正文为空时返回 "")
-	// 当正文为空时，thinking 块作为唯一内容块，不额外加 text 块
-	if strings.TrimSpace(message.Content) == "" {
-		return []map[string]any{block}
+	if message.Role == "assistant" {
+		reasoningBlocks := anthropicReasoningBlocksForReplay(message, target)
+		if strings.TrimSpace(message.Content) == "" && len(message.Images) == 0 && len(reasoningBlocks) == 0 {
+			return nil, nil
+		}
+		content = prependAnthropicReasoningBlocks(content, message.Content, reasoningBlocks)
 	}
-	return []map[string]any{block, map[string]any{"type": "text", "text": message.Content}}
+	return []map[string]any{{"role": message.Role, "content": content}}, nil
 }
 
-func anthropicAssistantToolContent(message types.PromptMessage, toolParts []types.MessagePart) ([]map[string]any, error) {
+// appendAnthropicReasoningContent 把同源且符合 Anthropic 线缆契约的思考块置入助手内容前部。
+func appendAnthropicReasoningContent(content any, message types.PromptMessage, target reasoningReplayTarget) any {
+	return prependAnthropicReasoningBlocks(content, message.Content, anthropicReasoningBlocksForReplay(message, target))
+}
+
+func prependAnthropicReasoningBlocks(content any, rawText string, reasoningBlocks []map[string]any) any {
+	if len(reasoningBlocks) == 0 {
+		return content
+	}
+	if blocks, ok := content.([]map[string]any); ok {
+		out := make([]map[string]any, 0, len(reasoningBlocks)+len(blocks))
+		out = append(out, reasoningBlocks...)
+		return append(out, blocks...)
+	}
+	if strings.TrimSpace(rawText) == "" {
+		return reasoningBlocks
+	}
+	out := make([]map[string]any, 0, len(reasoningBlocks)+1)
+	out = append(out, reasoningBlocks...)
+	return append(out, map[string]any{"type": "text", "text": rawText})
+}
+
+func anthropicAssistantToolContent(message types.PromptMessage, toolParts []types.MessagePart, idNorm *toolCallIDNormalizer) ([]map[string]any, error) {
 	content := []map[string]any{}
 	if strings.TrimSpace(message.Content) != "" {
 		content = append(content, map[string]any{"type": "text", "text": message.Content})
 	}
 	for _, part := range toolParts {
-		content = append(content, map[string]any{"type": "tool_use", "id": part.CallID, "name": part.ToolName, "input": part.Input})
+		content = append(content, map[string]any{"type": "tool_use", "id": idNorm.Normalize(part.CallID), "name": part.ToolName, "input": part.Input})
 	}
 	if len(content) == 0 {
 		return nil, providerInvalid("assistant tool message has no content", nil)
@@ -685,18 +689,19 @@ func anthropicAssistantToolContent(message types.PromptMessage, toolParts []type
 
 // anthropicToolResultBlocks 组装工具结果块：结果文本 + 该次调用的产物图片
 // （锚点文字块 + 图片块），图片直接并进 tool_result，协议原生支持。
-func anthropicToolResultBlocks(toolParts []types.MessagePart, toolImages []types.PromptToolImage) ([]map[string]any, error) {
+func anthropicToolResultBlocks(toolParts []types.MessagePart, toolImages []types.PromptToolImage, idNorm *toolCallIDNormalizer) ([]map[string]any, error) {
 	blocks := []map[string]any{}
 	for _, part := range toolParts {
 		if part.Result == nil {
 			continue
 		}
+		normalizedID := idNorm.Normalize(part.CallID)
 		content := []map[string]any{{"type": "text", "text": toolResultText(part)}}
 		for _, image := range toolImages {
 			if strings.TrimSpace(image.CallID) != strings.TrimSpace(part.CallID) {
 				continue
 			}
-			content = append(content, map[string]any{"type": "text", "text": toolImageAnchorText(part.ToolName, image.CallID, image.AttachmentID)})
+			content = append(content, map[string]any{"type": "text", "text": toolImageAnchorText(part.ToolName, normalizedID, image.AttachmentID)})
 			if placeholder := strings.TrimSpace(image.Placeholder); placeholder != "" {
 				content = append(content, map[string]any{"type": "text", "text": placeholder})
 				continue
@@ -707,7 +712,7 @@ func anthropicToolResultBlocks(toolParts []types.MessagePart, toolImages []types
 			}
 			content = append(content, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": parsed.MediaType, "data": parsed.Base64}})
 		}
-		block := map[string]any{"type": "tool_result", "tool_use_id": part.CallID, "content": content}
+		block := map[string]any{"type": "tool_result", "tool_use_id": normalizedID, "content": content}
 		if part.Result.Status != types.ToolStatusSuccess {
 			block["is_error"] = true
 		}

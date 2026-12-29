@@ -119,7 +119,7 @@ func (w *anthropicStreamWriter) writeRawEvent(eventType string, payload any) err
 // handleReasoningDelta 处理思考增量：加密载体落成一个独立的 redacted_thinking 块，
 // 明文增量与签名增量则归入 thinking 块。二者可出现在同一事件中，各自独立下发。
 func (w *anthropicStreamWriter) handleReasoningDelta(event types.ModelStreamEvent) error {
-	if event.ReasoningSource == "an" && event.ReasoningData != "" && event.ReasoningData != w.lastRedactedData {
+	if event.ReasoningSource == types.ReasoningSourceAnthropic && event.ReasoningData != "" && event.ReasoningData != w.lastRedactedData {
 		if err := w.emitRedactedThinking(event.ReasoningData); err != nil {
 			return err
 		}

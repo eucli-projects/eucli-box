@@ -231,7 +231,7 @@ func (openAIAdapter) ParseListModelsResponse(response types.HTTPResponse) ([]typ
 }
 
 func (openAIAdapter) BuildCompleteRequest(provider types.Provider, request types.ModelRequest, timeout int64) (types.HTTPRequest, error) {
-	messages, err := openAIMessages(request.Messages)
+	messages, err := openAIMessages(request.Messages, reasoningTargetForRequest(types.ProviderProtocolOpenAI, request))
 	if err != nil {
 		return types.HTTPRequest{}, err
 	}
@@ -338,7 +338,7 @@ func (p *openAIStreamParser) Finish(response types.HTTPResponse) (types.ModelRes
 	if err := p.sse.Finish(); err != nil {
 		return types.ModelResponse{}, err
 	}
-	result := types.ModelResponse{ID: p.id, Content: p.content.String(), Reasoning: p.reasoning.String(), ReasoningSource: "op", ReasoningData: p.reasoningData, Usage: openAITokenUsage(p.usage), CacheRate: openAICacheRate(p.usage), ContextTokens: openAIContextTokens(p.usage), ContextTotalTokens: openAIContextTotalTokens(p.usage), Raw: response.Body, CreatedAt: p.createdAt}
+	result := types.ModelResponse{ID: p.id, Content: p.content.String(), Reasoning: p.reasoning.String(), ReasoningSource: types.ReasoningSourceOpenAIChat, ReasoningData: p.reasoningData, Usage: openAITokenUsage(p.usage), CacheRate: openAICacheRate(p.usage), ContextTokens: openAIContextTokens(p.usage), ContextTotalTokens: openAIContextTotalTokens(p.usage), Raw: response.Body, CreatedAt: p.createdAt}
 	indexes := make([]int, 0, len(p.toolCalls))
 	for index := range p.toolCalls {
 		indexes = append(indexes, index)
@@ -435,7 +435,7 @@ func (p *openAIStreamParser) acceptReasoningDelta(reasoningContent string, rawRe
 	if (reasoningDelta == "" && reasoningData == "") || p.onEvent == nil {
 		return nil
 	}
-	return p.onEvent(types.ModelStreamEvent{Type: types.ModelStreamEventReasoningDelta, ReasoningDelta: reasoningDelta, Reasoning: p.reasoning.String(), ReasoningSource: "op", ReasoningData: p.reasoningData, CreatedAt: time.Now().UTC()})
+	return p.onEvent(types.ModelStreamEvent{Type: types.ModelStreamEventReasoningDelta, ReasoningDelta: reasoningDelta, Reasoning: p.reasoning.String(), ReasoningSource: types.ReasoningSourceOpenAIChat, ReasoningData: p.reasoningData, CreatedAt: time.Now().UTC()})
 }
 
 // acceptToolCallDeltas 把工具调用增量累积到按索引对应的构建器，
@@ -497,7 +497,7 @@ func (openAIAdapter) ParseCompleteResponse(response types.HTTPResponse) (types.M
 	}
 	result.ReasoningData = data
 	if strings.TrimSpace(result.Reasoning) != "" || strings.TrimSpace(result.ReasoningData) != "" {
-		result.ReasoningSource = "op"
+		result.ReasoningSource = types.ReasoningSourceOpenAIChat
 	}
 	for _, toolCall := range message.ToolCalls {
 		args, argumentError := toolIntentArguments(toolCall.Function.Arguments)
@@ -528,22 +528,24 @@ func parseOpenAIReasoningPayload(raw json.RawMessage) (string, string, error) {
 	return "", strings.TrimSpace(payload.EncryptedContent), nil
 }
 
-func openAIMessages(messages []types.PromptMessage) ([]map[string]any, error) {
+func openAIMessages(messages []types.PromptMessage, target reasoningReplayTarget) ([]map[string]any, error) {
 	converted := make([]map[string]any, 0, len(messages))
+	idNorm := newToolCallIDNormalizer(types.ProviderProtocolOpenAI)
 	for _, message := range messages {
 		toolParts := promptToolParts(message)
 		if message.Role == "assistant" && len(toolParts) > 0 {
 			if err := requireToolResults(toolParts); err != nil {
 				return nil, err
 			}
-			assistant := openAIAssistantMessage(message)
+			assistant, _ := openAIAssistantMessage(message, target, true)
 			toolCalls := make([]map[string]any, 0, len(toolParts))
 			for _, part := range toolParts {
 				arguments, err := toolArgumentsJSON(part)
 				if err != nil {
 					return nil, err
 				}
-				toolCalls = append(toolCalls, map[string]any{"id": part.CallID, "type": "function", "function": map[string]any{"name": part.ToolName, "arguments": arguments}})
+				callID := idNorm.Normalize(part.CallID)
+				toolCalls = append(toolCalls, map[string]any{"id": callID, "type": "function", "function": map[string]any{"name": part.ToolName, "arguments": arguments}})
 			}
 			assistant["tool_calls"] = toolCalls
 			converted = append(converted, assistant)
@@ -551,19 +553,25 @@ func openAIMessages(messages []types.PromptMessage) ([]map[string]any, error) {
 				if part.Result == nil {
 					continue
 				}
-				converted = append(converted, map[string]any{"role": "tool", "tool_call_id": part.CallID, "content": toolResultText(part)})
+				converted = append(converted, map[string]any{"role": "tool", "tool_call_id": idNorm.Normalize(part.CallID), "content": toolResultText(part)})
 			}
 			// 工具产物图跟随工具结果之后：补一条用户消息装图，
 			// 图前带锚点文字，模型不会把它误认成用户发言。
 			if len(message.ToolImages) > 0 {
-				converted = append(converted, openAIToolImagesMessage(toolParts, message.ToolImages))
+				converted = append(converted, openAIToolImagesMessage(toolParts, message.ToolImages, idNorm))
 			}
 			continue
 		}
 		if message.Role == "assistant" {
-			converted = append(converted, openAIAssistantMessage(message))
+			if assistant, ok := openAIAssistantMessage(message, target, false); ok {
+				converted = append(converted, assistant)
+			}
 		} else {
-			converted = append(converted, map[string]any{"role": message.Role, "content": openAIMessageContent(message)})
+			role := strings.TrimSpace(message.Role)
+			if strings.EqualFold(role, "developer") {
+				role = "system"
+			}
+			converted = append(converted, map[string]any{"role": role, "content": openAIMessageContent(message)})
 		}
 	}
 	return converted, nil
@@ -572,10 +580,10 @@ func openAIMessages(messages []types.PromptMessage) ([]map[string]any, error) {
 // openAIToolImagesMessage 把工具产物图组装为一条用户消息：
 // 每张图前带锚点文字；图片只出现在这里，不出现在助手消息上。
 // 超出预算的图不发图片本体，只发锚点文字与占位文字。
-func openAIToolImagesMessage(toolParts []types.MessagePart, images []types.PromptToolImage) map[string]any {
+func openAIToolImagesMessage(toolParts []types.MessagePart, images []types.PromptToolImage, idNorm *toolCallIDNormalizer) map[string]any {
 	items := []map[string]any{}
 	for _, image := range images {
-		items = append(items, map[string]any{"type": "text", "text": toolImageAnchorText(toolNameForCall(toolParts, image.CallID), image.CallID, image.AttachmentID)})
+		items = append(items, map[string]any{"type": "text", "text": toolImageAnchorText(toolNameForCall(toolParts, image.CallID), idNorm.Normalize(image.CallID), image.AttachmentID)})
 		if placeholder := strings.TrimSpace(image.Placeholder); placeholder != "" {
 			items = append(items, map[string]any{"type": "text", "text": placeholder})
 			continue
@@ -586,19 +594,18 @@ func openAIToolImagesMessage(toolParts []types.MessagePart, images []types.Promp
 }
 
 // openAIAssistantMessage 组装历史助手消息。
-// 思维链按 source 隔离：明文 reasoning_content 与加密体 reasoning.encrypted_content
-// 都只取 source 为 "op" 的片段，同进同退；该消息没有 "op" 来源记录时两个字段都不发。
-func openAIAssistantMessage(message types.PromptMessage) map[string]any {
+// OpenAI Chat Completions 仅按协议源 + 供应商/模型溯源回传明文 reasoning_content，
+// 绝不发出非法的 object 形态 reasoning.encrypted_content 字段。
+func openAIAssistantMessage(message types.PromptMessage, target reasoningReplayTarget, hasTools bool) (map[string]any, bool) {
+	reasoning := openAIChatReasoningForReplay(message, target)
+	if !hasTools && strings.TrimSpace(message.Content) == "" && len(message.Images) == 0 && reasoning == "" {
+		return nil, false
+	}
 	assistant := map[string]any{"role": "assistant", "content": openAIMessageContent(message)}
-	if reasoning := promptReasoningTextForSource(message, "op"); reasoning != "" {
+	if reasoning != "" {
 		assistant["reasoning_content"] = reasoning
 	}
-	if part, ok := firstPromptReasoningPartForSource(message, "op"); ok {
-		if data := strings.TrimSpace(part.Data); data != "" {
-			assistant["reasoning"] = map[string]any{"encrypted_content": data}
-		}
-	}
-	return assistant
+	return assistant, true
 }
 
 func openAIMessageContent(message types.PromptMessage) any {

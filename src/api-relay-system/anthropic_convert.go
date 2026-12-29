@@ -239,14 +239,14 @@ func appendAnthropicAssistantBlock(message *types.PromptMessage, text *strings.B
 	case "thinking":
 		message.Parts = append(message.Parts, types.MessagePart{
 			Type:      "reasoning",
-			Source:    "an",
+			Source:    types.ReasoningSourceAnthropic,
 			Text:      block.Thinking,
 			Signature: block.Signature,
 		})
 	case "redacted_thinking":
 		message.Parts = append(message.Parts, types.MessagePart{
 			Type:   "reasoning",
-			Source: "an",
+			Source: types.ReasoningSourceAnthropic,
 			Data:   block.Data,
 		})
 	case "tool_use":

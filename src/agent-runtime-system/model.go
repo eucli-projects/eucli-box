@@ -360,7 +360,16 @@ func (s *system) runtimeMessageToPrompt(ctx context.Context, message types.Messa
 	if err != nil {
 		return types.PromptMessage{}, err
 	}
-	prompt := types.PromptMessage{ID: message.ID, Role: role, Content: content, Parts: cloneMessageParts(message.Parts), Order: index, CreatedAt: message.CreatedAt, UpdatedAt: message.UpdatedAt}
+	prompt := types.PromptMessage{
+		ID:        message.ID,
+		Role:      role,
+		Content:   content,
+		Parts:     cloneMessageParts(message.Parts),
+		Origin:    cloneRequestModel(message.RequestModel),
+		Order:     index,
+		CreatedAt: message.CreatedAt,
+		UpdatedAt: message.UpdatedAt,
+	}
 	// 工具产物图不从助手消息的普通图片通道发出：它们跟随工具结果，
 	// 由协议适配层搬运（OpenAI 系补用户消息、Anthropic 系并入 tool_result）。
 	if message.Type == "assistant" {
@@ -408,6 +417,14 @@ func cloneMessageParts(parts []types.MessagePart) []types.MessagePart {
 	result := make([]types.MessagePart, len(parts))
 	copy(result, parts)
 	return result
+}
+
+func cloneRequestModel(model *types.RequestModel) *types.RequestModel {
+	if model == nil {
+		return nil
+	}
+	copied := *model
+	return &copied
 }
 
 func (s *system) promptImagesForMessage(ctx context.Context, message types.Message, messageIndex int, imagePlan *conversationImagePlan) ([]types.PromptToolImage, error) {
