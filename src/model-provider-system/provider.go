@@ -103,8 +103,15 @@ func (s *system) preparePluginProvider(ctx context.Context, provider types.Provi
 	if err := s.plugins.ValidateInstanceConfig(ctx, provider.PluginID, provider.PluginConfig); err != nil {
 		return provider, providerInvalid("provider plugin config is invalid", err)
 	}
-	if provider.Protocol == "" {
+	if provider.Protocol == "" || !protocolAllowedByPlugin(provider.Protocol, pluginView) {
 		provider.Protocol = pluginView.DefaultProtocol
+	}
+	if len(pluginView.Protocols) > 0 && pluginView.DefaultProtocol != "" {
+		for i := range provider.RegisteredModels {
+			if provider.RegisteredModels[i].Protocol != "" && !protocolAllowedByPlugin(provider.RegisteredModels[i].Protocol, pluginView) {
+				provider.RegisteredModels[i].Protocol = pluginView.DefaultProtocol
+			}
+		}
 	}
 	return provider, nil
 }

@@ -30,6 +30,7 @@ var sensitiveRequestHeaders = map[string]struct{}{
 type System interface {
 	Do(ctx context.Context, req types.HTTPRequest) (types.HTTPResponse, error)
 	DoStream(ctx context.Context, req types.HTTPRequest, onChunk types.HTTPStreamHandler) (types.HTTPResponse, error)
+	RecordExchange(ctx context.Context, req types.HTTPRequest, response types.HTTPResponse, doErr error)
 
 	LoadRequestRecordConfig(ctx context.Context) (types.RequestRecordConfig, error)
 	SaveRequestRecordConfig(ctx context.Context, config types.RequestRecordConfig) (types.RequestRecordConfig, error)
@@ -95,6 +96,16 @@ func (s *system) DoStream(ctx context.Context, req types.HTTPRequest, onChunk ty
 	response, doErr := s.network.DoStream(ctx, req, onChunk)
 	s.enqueueRecord(req, response, doErr)
 	return response, doErr
+}
+
+// RecordExchange 为不直接经由 network-request-system 发出的出站模型调用（例如供应商插件通道）
+// 提供同一套正统请求记录留痕：同样受配置开关控制、自动脱敏敏感头，且异步写盘不阻塞主链路。
+func (s *system) RecordExchange(ctx context.Context, req types.HTTPRequest, response types.HTTPResponse, doErr error) {
+	config, err := s.storage.LoadRequestRecordConfig(ctx)
+	if err != nil || !config.Enabled {
+		return
+	}
+	s.enqueueRecord(req, response, doErr)
 }
 
 func (s *system) LoadRequestRecordConfig(ctx context.Context) (types.RequestRecordConfig, error) {

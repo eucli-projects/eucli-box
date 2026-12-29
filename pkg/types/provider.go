@@ -25,6 +25,7 @@ const (
 // 因此不存在任何按模型名分支的判断。
 const (
 	ProviderProtocolOpenAI          ProviderProtocol = "openai"
+	ProviderProtocolOpenAIResponses ProviderProtocol = "openai_responses"
 	ProviderProtocolAnthropicLatest ProviderProtocol = "anthropic_latest"
 	ProviderProtocolAnthropicLegacy ProviderProtocol = "anthropic_legacy"
 )
@@ -180,6 +181,7 @@ type ModelToolChoice struct {
 }
 
 type ModelRequest struct {
+	SessionID        string           `json:"sessionId,omitempty"`
 	Coordinate       ModelCoordinate  `json:"coordinate"`
 	Messages         []PromptMessage  `json:"messages"`
 	Temperature      *float64         `json:"temperature,omitempty"`

@@ -132,7 +132,12 @@ var protocolOptions = []types.CapabilityOption{
 	{
 		Value:       string(types.ProviderProtocolOpenAI),
 		Label:       "OpenAI 兼容",
-		Description: "兼容 OpenAI 协议的第三方服务商与中转站",
+		Description: "兼容 OpenAI Chat Completions 协议的第三方服务商与中转站",
+	},
+	{
+		Value:       string(types.ProviderProtocolOpenAIResponses),
+		Label:       "OpenAI Responses",
+		Description: "OpenAI 新一代 Responses 协议（原生开发者消息前缀缓存、加密思考续传与工具调用）",
 	},
 	{
 		Value:       string(types.ProviderProtocolAnthropicLegacy),
@@ -149,6 +154,8 @@ func adapterFor(protocol types.ProviderProtocol) (protocolAdapter, error) {
 	switch protocol {
 	case types.ProviderProtocolOpenAI:
 		return openAIAdapter{}, nil
+	case types.ProviderProtocolOpenAIResponses:
+		return openAIResponsesAdapter{}, nil
 	case types.ProviderProtocolAnthropicLatest:
 		return anthropicAdapter{thinking: anthropicThinkingBuilder{mode: anthropicThinkingAdaptive}}, nil
 	case types.ProviderProtocolAnthropicLegacy:
