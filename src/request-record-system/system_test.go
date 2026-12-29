@@ -169,3 +169,35 @@ func TestSaveRequestRecordConfigValidatesLimit(t *testing.T) {
 		t.Fatalf("saved config = %#v storage = %#v", saved, storage.config)
 	}
 }
+
+func TestRecordExchangeHonorsEnabledAndRedactsHeaders(t *testing.T) {
+	storage := &fakeStorage{config: types.RequestRecordConfig{Enabled: true, Limit: 100}}
+	system, err := NewSystem(&fakeNetwork{}, storage)
+	if err != nil {
+		t.Fatalf("NewSystem() error = %v", err)
+	}
+	system.RecordExchange(context.Background(), types.HTTPRequest{
+		Method:  "POST",
+		URL:     "provider-plugin://openai-chatgpt/p1/responses",
+		Headers: map[string]string{"Authorization": "Bearer secret", "X-Eucli-Protocol": "openai_responses"},
+		Body:    []byte(`{"model":"gpt-6.3-astra","prompt_cache_key":"sess-1"}`),
+	}, types.HTTPResponse{
+		StatusCode: 200,
+		Headers:    map[string][]string{"Content-Type": {"text/event-stream"}},
+		Body:       []byte("data: ok\n\n"),
+		Duration:   85 * time.Millisecond,
+	}, nil)
+
+	waitForRecordCount(t, storage, 1)
+	rec := storage.recordAt(0)
+	if rec.URL != "provider-plugin://openai-chatgpt/p1/responses" || rec.Headers["Authorization"] != "[REDACTED]" || rec.Headers["X-Eucli-Protocol"] != "openai_responses" || rec.DurationMs != 85 {
+		t.Fatalf("unexpected plugin record: %#v", rec)
+	}
+
+	storage.config.Enabled = false
+	system.RecordExchange(context.Background(), types.HTTPRequest{Method: "POST", URL: "provider-plugin://openai-chatgpt/p1/responses"}, types.HTTPResponse{StatusCode: 200}, nil)
+	time.Sleep(80 * time.Millisecond)
+	if storage.recordCount() != 1 {
+		t.Fatalf("expected no additional record when disabled, got %d", storage.recordCount())
+	}
+}

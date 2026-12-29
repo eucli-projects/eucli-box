@@ -55,6 +55,7 @@ type ProviderPluginManifest struct {
 	Hosting               ProviderPluginHosting      `json:"hosting"`
 	Binaries              []ProviderPluginBinary     `json:"binaries"`
 	DefaultProtocol       ProviderProtocol           `json:"defaultProtocol"`
+	Protocols             []ProviderProtocol         `json:"protocols,omitempty"`
 	MultiAccountAuth      bool                       `json:"multiAccountAuth,omitempty"`
 	ConfigSchema          map[string]any             `json:"configSchema,omitempty"`
 	AuthMethods           []ProviderPluginAuthMethod `json:"authMethods,omitempty"`
@@ -70,6 +71,7 @@ type ProviderPluginSummary struct {
 	Compatibility         CompatibilityStatus        `json:"compatibility"`
 	Hosting               ProviderPluginHosting      `json:"hosting"`
 	DefaultProtocol       ProviderProtocol           `json:"defaultProtocol,omitempty"`
+	Protocols             []ProviderProtocol         `json:"protocols,omitempty"`
 	MultiAccountAuth      bool                       `json:"multiAccountAuth,omitempty"`
 	AuthMethods           []ProviderPluginAuthMethod `json:"authMethods,omitempty"`
 	Status                string                     `json:"status"`
@@ -93,6 +95,7 @@ type ProviderPluginView struct {
 	Compatibility         CompatibilityStatus        `json:"compatibility"`
 	Hosting               ProviderPluginHosting      `json:"hosting"`
 	DefaultProtocol       ProviderProtocol           `json:"defaultProtocol,omitempty"`
+	Protocols             []ProviderProtocol         `json:"protocols,omitempty"`
 	MultiAccountAuth      bool                       `json:"multiAccountAuth,omitempty"`
 	AuthMethods           []ProviderPluginAuthMethod `json:"authMethods,omitempty"`
 	Status                string                     `json:"status"`

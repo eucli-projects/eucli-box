@@ -20,7 +20,7 @@
 | 接入模式（`connectionMode`） | 接入方式 | 调度与鉴权职责 |
 | --- | --- | --- |
 | `api` | 直连上游 HTTP 接口 | 宿主使用 `baseUrl`、`protocol` 与 `apiKeys` 轮询/加权直连上游；禁止声明 `pluginId` |
-| `provider_plugin` | 委托已安装供应商插件 | 宿主仍按目标模型有效协议（`openai` / `anthropic_latest` / `anthropic_legacy`）构造标准协议请求并剥离占位鉴权头（`Authorization` / `x-api-key`），再通过插件控制通道转发，由插件实例完成真实鉴权与上游通信 |
+| `provider_plugin` | 委托已安装供应商插件 | 宿主仍按目标模型有效协议（`openai` / `openai_responses` / `anthropic_latest` / `anthropic_legacy`）构造标准协议请求并剥离占位鉴权头（`Authorization` / `x-api-key`），经由统一请求记录观测层与插件控制通道转发，由插件实例完成真实鉴权与上游通信 |
 
 ### 3. 本地导入 vs 静态商店索引
 
@@ -36,8 +36,8 @@
 
 ### 1. 插件清单（`manifest.json`）
 
-- **必选字段**：`protocolVersion`（当前 `1`）、`id`、`name`、`description`、`version`、`eucliBoxCompatibility`、`hosting`、`binaries`（每项声明 `goos`、`goarch`、`path`，路径严禁越出插件目录）、`defaultProtocol`（`openai` / `anthropic_latest` / `anthropic_legacy`）。
-- **可选字段**：`configSchema`（宿主据此校验实例配置枚举值等约束）、`multiAccountAuth`（布尔值，默认 `false`；声明为 `true` 时支持在单个供应商实例内保存多个已登录账号、手动切换当前生效账号与按账号退出，绝不自动轮询）、`authMethods`（声明插件支持的交互式认证方式，每项含唯一 `id`、`label`、`type` 为 `browser` 或 `manual` 及可选 `inputSchema`）。
+- **必选字段**：`protocolVersion`（当前 `1`）、`id`、`name`、`description`、`version`、`eucliBoxCompatibility`、`hosting`、`binaries`（每项声明 `goos`、`goarch`、`path`，路径严禁越出插件目录）、`defaultProtocol`（`openai` / `openai_responses` / `anthropic_latest` / `anthropic_legacy`）。
+- **可选字段**：`protocols`（声明插件支持的全部协议数组；声明后当插件升级更改默认协议时，既有实例可自动对齐到新协议）、`configSchema`（宿主据此校验实例配置枚举值等约束）、`multiAccountAuth`（布尔值，默认 `false`；声明为 `true` 时支持在单个供应商实例内保存多个已登录账号、手动切换当前生效账号与按账号退出，绝不自动轮询）、`authMethods`（声明插件支持的交互式认证方式，每项含唯一 `id`、`label`、`type` 为 `browser` 或 `manual` 及可选 `inputSchema`）。
 - **默认配置**：插件目录内须提供 `config.json`，每次调用前与供应商实例的 `pluginConfig` 合并并按 `configSchema` 校验。
 
 ### 2. 进程托管策略（`hosting`）

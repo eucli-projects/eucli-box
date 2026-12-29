@@ -205,3 +205,130 @@ func TestProviderConnectionModeValidationAndPluginDispatch(t *testing.T) {
 		t.Fatalf("expected instance cleanup called, got %+v", plugins.cleanedUp)
 	}
 }
+
+type recordingFakeNetwork struct {
+	fakeNetwork
+	recorded []recordedPluginCall
+}
+
+type recordedPluginCall struct {
+	req  types.HTTPRequest
+	resp types.HTTPResponse
+	err  error
+}
+
+func (r *recordingFakeNetwork) RecordExchange(_ context.Context, req types.HTTPRequest, resp types.HTTPResponse, doErr error) {
+	r.recorded = append(r.recorded, recordedPluginCall{req: req, resp: resp, err: doErr})
+}
+
+func TestProviderPluginRecordsAllExchangesAndAlignsUpgradedProtocol(t *testing.T) {
+	storage := newFakeProviderStorage()
+	recorder := &recordingFakeNetwork{}
+	plugins := &fakeProviderPluginSystem{
+		plugins: map[string]types.ProviderPluginView{
+			"openai-chatgpt": {
+				ID:              "openai-chatgpt",
+				Name:            "OpenAI ChatGPT",
+				Status:          types.ProviderPluginStatusActive,
+				Enabled:         true,
+				DefaultProtocol: types.ProviderProtocolOpenAIResponses,
+				Protocols:       []types.ProviderProtocol{types.ProviderProtocolOpenAIResponses},
+			},
+		},
+		models: map[string][]types.ModelInfo{
+			"openai-chatgpt": {
+				{ID: "gpt-6.3-astra", Name: "GPT-6.3 Astra", Protocol: types.ProviderProtocolOpenAIResponses, SupportsReasoning: true, DefaultReasoningEffort: types.ReasoningEffortAuto},
+			},
+		},
+		respByModel: map[string]types.HTTPResponse{
+			"gpt-6.3-astra": {
+				StatusCode: http.StatusOK,
+				Headers:    map[string][]string{"Content-Type": {"application/json"}},
+				Body:       []byte(`{"id":"resp_1","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello responses"}]}],"usage":{"input_tokens":2000,"output_tokens":20,"total_tokens":2020,"input_tokens_details":{"cached_tokens":1800}}}`),
+				Duration:   42 * time.Millisecond,
+			},
+		},
+		streamChunks: map[string][]string{
+			"gpt-6.3-astra": {
+				"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"stream ok\"}\n\n",
+				"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_s1\",\"usage\":{\"input_tokens\":4000,\"output_tokens\":50,\"total_tokens\":4050,\"input_tokens_details\":{\"cached_tokens\":3600}}}}\n\n",
+			},
+		},
+	}
+
+	// 模拟老版本落盘数据：供应商和模型仍保存着旧协议 "openai"，但插件已升级为仅支持 "openai_responses"。
+	_ = storage.SaveProvider(context.Background(), types.Provider{
+		ID:             "oai-legacy",
+		Name:           "GPT 订阅",
+		ConnectionMode: types.ProviderConnectionModePlugin,
+		PluginID:       "openai-chatgpt",
+		Protocol:       types.ProviderProtocolOpenAI,
+		Models:         []types.ModelInfo{{ID: "gpt-6.3-astra", Name: "gpt-6.3-astra", Protocol: types.ProviderProtocolOpenAI}},
+		RegisteredModels: []types.ProviderRegisteredModel{
+			{ID: "gpt-6.3-astra", SourceModelID: "gpt-6.3-astra", Protocol: types.ProviderProtocolOpenAI},
+		},
+	})
+
+	sys, err := NewSystem(Config{ProviderPlugins: plugins}, recorder, storage)
+	if err != nil {
+		t.Fatalf("NewSystem() error = %v", err)
+	}
+	ctx := context.Background()
+
+	// 1. 即使未先刷新模型，直接流式请求也能自动对齐到 openai_responses，且被记录到请求记录层。
+	streamResp, err := sys.CompleteStream(ctx, types.ModelRequest{
+		SessionID:  "sess-live-1",
+		Coordinate: types.ModelCoordinate{ProviderID: "oai-legacy", ModelID: "gpt-6.3-astra"},
+		Messages: []types.PromptMessage{
+			{Role: "system", Content: "系统规则"},
+			{Role: "user", Content: "你好"},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("CompleteStream() error = %v", err)
+	}
+	if streamResp.Content != "stream ok" || streamResp.CacheRate == nil || *streamResp.CacheRate != 0.9 {
+		t.Fatalf("unexpected streamResp: %+v", streamResp)
+	}
+	if plugins.lastReq.Protocol != types.ProviderProtocolOpenAIResponses || plugins.lastReq.Path != "/responses" {
+		t.Fatalf("expected auto-aligned openai_responses /responses, got %+v", plugins.lastReq)
+	}
+	if !strings.Contains(string(plugins.lastReq.Body), `"prompt_cache_key":"sess-live-1"`) {
+		t.Fatalf("expected session prompt_cache_key in native Responses body, got %s", string(plugins.lastReq.Body))
+	}
+
+	// 2. 非流式调用同样被记录。
+	syncResp, err := sys.Complete(ctx, types.ModelRequest{
+		SessionID:  "sess-live-1",
+		Coordinate: types.ModelCoordinate{ProviderID: "oai-legacy", ModelID: "gpt-6.3-astra"},
+		Messages:   []types.PromptMessage{{Role: "user", Content: "hi"}},
+	})
+	if err != nil || syncResp.Content != "hello responses" || syncResp.CacheRate == nil || *syncResp.CacheRate != 0.9 {
+		t.Fatalf("unexpected syncResp: %+v err=%v", syncResp, err)
+	}
+
+	// 3. 刷新模型同步更新持久化协议并被记录。
+	if _, err := sys.RefreshModels(ctx, "oai-legacy"); err != nil {
+		t.Fatalf("RefreshModels() error = %v", err)
+	}
+	reloaded, err := sys.LoadProvider(ctx, "oai-legacy")
+	if err != nil {
+		t.Fatalf("LoadProvider() error = %v", err)
+	}
+	if reloaded.Protocol != types.ProviderProtocolOpenAIResponses || reloaded.RegisteredModels[0].Protocol != types.ProviderProtocolOpenAIResponses {
+		t.Fatalf("expected provider & registered model protocols migrated to openai_responses, got %+v", reloaded)
+	}
+
+	if len(recorder.recorded) != 3 {
+		t.Fatalf("expected 3 recorded plugin exchanges (stream, sync, list_models), got %d", len(recorder.recorded))
+	}
+	if recorder.recorded[0].req.URL != "provider-plugin://openai-chatgpt/oai-legacy/responses" ||
+		recorder.recorded[0].req.Headers["X-Eucli-Protocol"] != string(types.ProviderProtocolOpenAIResponses) ||
+		!strings.Contains(string(recorder.recorded[0].resp.Body), `"cached_tokens":3600`) {
+		t.Fatalf("unexpected recorded stream exchange: %+v", recorder.recorded[0])
+	}
+	if recorder.recorded[2].req.URL != "provider-plugin://openai-chatgpt/oai-legacy/models" ||
+		recorder.recorded[2].resp.StatusCode != http.StatusOK {
+		t.Fatalf("unexpected recorded list_models exchange: %+v", recorder.recorded[2])
+	}
+}

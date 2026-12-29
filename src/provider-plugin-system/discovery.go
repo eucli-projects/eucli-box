@@ -49,6 +49,7 @@ func (s *system) ListPlugins(ctx context.Context) ([]types.ProviderPluginSummary
 			Compatibility:         record.compatibility,
 			Hosting:               record.manifest.Hosting,
 			DefaultProtocol:       record.manifest.DefaultProtocol,
+			Protocols:             cloneProtocols(record.manifest.Protocols),
 			MultiAccountAuth:      record.manifest.MultiAccountAuth,
 			AuthMethods:           cloneAuthMethods(record.manifest.AuthMethods),
 			Status:                record.status,
@@ -345,6 +346,22 @@ func normalizeManifest(manifest types.ProviderPluginManifest) types.ProviderPlug
 	manifest.Hosting.Start = strings.TrimSpace(manifest.Hosting.Start)
 	manifest.Hosting.Restart = strings.TrimSpace(manifest.Hosting.Restart)
 	manifest.DefaultProtocol = types.ProviderProtocol(strings.TrimSpace(string(manifest.DefaultProtocol)))
+	if len(manifest.Protocols) > 0 {
+		normalized := make([]types.ProviderProtocol, 0, len(manifest.Protocols))
+		seen := make(map[types.ProviderProtocol]struct{}, len(manifest.Protocols))
+		for _, protoValue := range manifest.Protocols {
+			trimmed := types.ProviderProtocol(strings.TrimSpace(string(protoValue)))
+			if trimmed == "" {
+				continue
+			}
+			if _, exists := seen[trimmed]; exists {
+				continue
+			}
+			seen[trimmed] = struct{}{}
+			normalized = append(normalized, trimmed)
+		}
+		manifest.Protocols = normalized
+	}
 	for index := range manifest.Binaries {
 		manifest.Binaries[index].GOOS = strings.TrimSpace(manifest.Binaries[index].GOOS)
 		manifest.Binaries[index].GOARCH = strings.TrimSpace(manifest.Binaries[index].GOARCH)
@@ -390,6 +407,11 @@ func validateManifestCore(manifest types.ProviderPluginManifest) error {
 	if !isSupportedProviderProtocol(manifest.DefaultProtocol) {
 		return pluginInvalid("provider plugin defaultProtocol is not supported", nil)
 	}
+	for _, protoValue := range manifest.Protocols {
+		if !isSupportedProviderProtocol(protoValue) {
+			return pluginInvalid("provider plugin protocol is not supported: "+string(protoValue), nil)
+		}
+	}
 	seenAuth := map[string]struct{}{}
 	for _, method := range manifest.AuthMethods {
 		if method.ID == "" || method.Label == "" {
@@ -408,7 +430,7 @@ func validateManifestCore(manifest types.ProviderPluginManifest) error {
 
 func isSupportedProviderProtocol(protocol types.ProviderProtocol) bool {
 	switch protocol {
-	case types.ProviderProtocolOpenAI, types.ProviderProtocolAnthropicLatest, types.ProviderProtocolAnthropicLegacy:
+	case types.ProviderProtocolOpenAI, types.ProviderProtocolOpenAIResponses, types.ProviderProtocolAnthropicLatest, types.ProviderProtocolAnthropicLegacy:
 		return true
 	default:
 		return false
@@ -458,6 +480,7 @@ func (r pluginRecord) view() types.ProviderPluginView {
 		Compatibility:         r.compatibility,
 		Hosting:               r.manifest.Hosting,
 		DefaultProtocol:       r.manifest.DefaultProtocol,
+		Protocols:             cloneProtocols(r.manifest.Protocols),
 		MultiAccountAuth:      r.manifest.MultiAccountAuth,
 		AuthMethods:           cloneAuthMethods(r.manifest.AuthMethods),
 		Status:                r.status,
@@ -517,6 +540,15 @@ func (r pluginRecord) displayName() string {
 		return r.manifest.Name
 	}
 	return r.sourceID
+}
+
+func cloneProtocols(protocols []types.ProviderProtocol) []types.ProviderProtocol {
+	if len(protocols) == 0 {
+		return nil
+	}
+	out := make([]types.ProviderProtocol, len(protocols))
+	copy(out, protocols)
+	return out
 }
 
 func cloneAuthMethods(methods []types.ProviderPluginAuthMethod) []types.ProviderPluginAuthMethod {

@@ -73,7 +73,7 @@ func (s *system) completeOnce(ctx context.Context, request types.ModelRequest, c
 		return types.ModelResponse{}, err
 	}
 	timeout := timeoutFromMs(requestConfig.CompletionTimeoutMs)
-	httpReq, adapter, requestModel, effectiveProtocol, err := s.buildCompleteRequest(request, candidate, timeout)
+	httpReq, adapter, requestModel, effectiveProtocol, err := s.buildCompleteRequest(ctx, request, candidate, timeout)
 	if err != nil {
 		return types.ModelResponse{}, err
 	}
@@ -83,7 +83,9 @@ func (s *system) completeOnce(ctx context.Context, request types.ModelRequest, c
 		if s.plugins == nil {
 			return types.ModelResponse{}, providerInvalid("provider plugin system is not configured", nil)
 		}
-		httpResp, err = s.plugins.ExecuteHTTP(ctx, candidate.provider.PluginID, candidate.provider.ID, candidate.provider.PluginConfig, toPluginHTTPRequest(httpReq, candidate.model.ID, effectiveProtocol, false, timeout))
+		pluginReq := toPluginHTTPRequest(httpReq, candidate.model.ID, effectiveProtocol, false, timeout)
+		httpResp, err = s.plugins.ExecuteHTTP(ctx, candidate.provider.PluginID, candidate.provider.ID, candidate.provider.PluginConfig, pluginReq)
+		s.recordPluginHTTPExchange(ctx, candidate.provider.PluginID, candidate.provider.ID, pluginReq, httpResp, err)
 	} else {
 		httpResp, err = s.network.Do(ctx, httpReq)
 	}
@@ -107,7 +109,7 @@ func (s *system) completeStreamOnce(ctx context.Context, request types.ModelRequ
 		return types.ModelResponse{}, false, err
 	}
 	timeout := timeoutFromMs(requestConfig.StreamIdleTimeoutMs)
-	httpReq, adapter, requestModel, effectiveProtocol, err := s.buildCompleteRequest(request, candidate, timeout)
+	httpReq, adapter, requestModel, effectiveProtocol, err := s.buildCompleteRequest(ctx, request, candidate, timeout)
 	if err != nil {
 		return types.ModelResponse{}, false, err
 	}
@@ -135,7 +137,9 @@ func (s *system) completeStreamOnce(ctx context.Context, request types.ModelRequ
 		if s.plugins == nil {
 			return types.ModelResponse{}, false, providerInvalid("provider plugin system is not configured", nil)
 		}
-		httpResp, err = s.plugins.ExecuteHTTPStream(ctx, candidate.provider.PluginID, candidate.provider.ID, candidate.provider.PluginConfig, toPluginHTTPRequest(httpReq, candidate.model.ID, effectiveProtocol, true, timeout), onChunk)
+		pluginReq := toPluginHTTPRequest(httpReq, candidate.model.ID, effectiveProtocol, true, timeout)
+		httpResp, err = s.plugins.ExecuteHTTPStream(ctx, candidate.provider.PluginID, candidate.provider.ID, candidate.provider.PluginConfig, pluginReq, onChunk)
+		s.recordPluginHTTPExchange(ctx, candidate.provider.PluginID, candidate.provider.ID, pluginReq, httpResp, err)
 	} else {
 		httpResp, err = s.network.DoStream(ctx, httpReq, onChunk)
 	}
@@ -157,7 +161,7 @@ func (s *system) completeStreamOnce(ctx context.Context, request types.ModelRequ
 
 // buildCompleteRequest 按候选组装一次上游请求：坐标、推理配置、API Key 与协议适配器都在这里落定。
 // requestModel 记录实际发出去的是哪一家供应商的哪个模型，供响应回填。
-func (s *system) buildCompleteRequest(request types.ModelRequest, candidate planCandidate, timeout time.Duration) (types.HTTPRequest, protocolAdapter, *types.RequestModel, types.ProviderProtocol, error) {
+func (s *system) buildCompleteRequest(ctx context.Context, request types.ModelRequest, candidate planCandidate, timeout time.Duration) (types.HTTPRequest, protocolAdapter, *types.RequestModel, types.ProviderProtocol, error) {
 	provider := candidate.provider
 	request.Coordinate.ProviderID = provider.ID
 	request.Coordinate.ProviderName = provider.Name
@@ -179,6 +183,7 @@ func (s *system) buildCompleteRequest(request types.ModelRequest, candidate plan
 			return types.HTTPRequest{}, nil, nil, "", err
 		}
 	case types.ProviderConnectionModePlugin:
+		effectiveProtocol = s.alignPluginEffectiveProtocol(ctx, provider.PluginID, effectiveProtocol)
 		provider.BaseURL = pluginSyntheticBaseURL
 		provider.Key = "provider-plugin"
 	default:

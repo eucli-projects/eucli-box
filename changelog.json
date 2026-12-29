@@ -2,6 +2,15 @@
   "schemaVersion": 1,
   "entries": [
     {
+      "version": "0.1.44",
+      "date": "2026-12-29",
+      "changes": [
+        "新增一等公民标准协议「OpenAI Responses」（openai_responses）：原生前置开发者系统提示词以兼容 GPT-6.2/6.3 提示词缓存规则、原生透传加密思考块与工具调用，并从 agent-runtime-system 透传真实会话 ID 作为跨轮稳定的 prompt_cache_key",
+        "统一内核出站观测边界：供应商插件通道的模型发现、非流式与流式调用全部纳入 request-record-system 正统请求记录与敏感头脱敏",
+        "供应商插件清单新增可选 protocols 受支持协议集合声明，旧实例在插件协议升格时可自动平滑对齐"
+      ]
+    },
+    {
       "version": "0.1.43",
       "date": "2026-12-29",
       "changes": [
