@@ -39,7 +39,8 @@ type System interface {
 	StartAuth(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, req types.ProviderPluginAuthStartRequest) (types.ProviderPluginAuthResult, error)
 	PollAuth(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, req types.ProviderPluginAuthPollRequest) (types.ProviderPluginAuthResult, error)
 	AuthStatus(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any) (types.ProviderPluginAuthStatus, error)
-	LogoutAuth(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any) error
+	SelectAuthAccount(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, req types.ProviderPluginAuthSelectRequest) (types.ProviderPluginAuthStatus, error)
+	LogoutAuth(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, req types.ProviderPluginAuthLogoutRequest) (types.ProviderPluginAuthStatus, error)
 
 	ListModels(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, timeout time.Duration) ([]types.ModelInfo, error)
 	ExecuteHTTP(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, req HTTPRequest) (types.HTTPResponse, error)

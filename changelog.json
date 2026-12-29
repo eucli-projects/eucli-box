@@ -2,6 +2,13 @@
   "schemaVersion": 1,
   "entries": [
     {
+      "version": "0.1.43",
+      "date": "2026-12-29",
+      "changes": [
+        "供应商插件协议扩展多账号认证能力（manifest.multiAccountAuth）：支持在同一供应商实例内保存多个已登录账号、通过 POST /api/providers/{providerID}/plugin-auth/select 显式手动切换当前生效账号，以及按账号精准退出或全部退出（向后完全兼容既有单账号插件，绝不做自动轮询）"
+      ]
+    },
+    {
       "version": "0.1.42",
       "date": "2026-12-24",
       "changes": [

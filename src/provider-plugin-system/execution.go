@@ -122,37 +122,74 @@ func (s *system) AuthStatus(ctx context.Context, pluginID string, instanceID str
 	if err != nil {
 		return types.ProviderPluginAuthStatus{}, err
 	}
-	return types.ProviderPluginAuthStatus{
-		Authenticated: res.Authenticated,
-		AccountLabel:  res.AccountLabel,
-		MethodID:      res.MethodID,
-		ExpiresAt:     res.ExpiresAt,
-		NeedsReauth:   res.NeedsReauth,
-		Message:       res.Message,
-	}, nil
+	return authStatusFromResult(res), nil
 }
 
-func (s *system) LogoutAuth(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any) error {
+func (s *system) SelectAuthAccount(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, req types.ProviderPluginAuthSelectRequest) (types.ProviderPluginAuthStatus, error) {
 	record, instanceDir, mergedConfig, release, err := s.prepareServing(ctx, pluginID, instanceID, instanceConfig)
 	if err != nil {
-		return err
+		return types.ProviderPluginAuthStatus{}, err
 	}
 	defer release()
 
-	msg := proto.NewMessage(proto.MessageAuthLogout)
+	if !record.manifest.MultiAccountAuth {
+		return types.ProviderPluginAuthStatus{}, pluginInvalid("provider plugin does not support multi-account selection: "+record.manifest.ID, nil)
+	}
+	accountID := strings.TrimSpace(req.AccountID)
+	if accountID == "" {
+		return types.ProviderPluginAuthStatus{}, pluginInvalid("accountId is required", nil)
+	}
+	msg := proto.NewMessage(proto.MessageAuthSelect)
 	msg.InstanceID = strings.TrimSpace(instanceID)
 	msg.InstanceDataDir = instanceDir
 	msg.InstanceConfig = mergedConfig
+	msg.AccountID = accountID
 	msg.TimeoutMs = s.timeout.Milliseconds()
 
 	reply, err := s.withSessionUnary(ctx, record, msg, s.timeout)
 	if err != nil {
-		return err
+		return types.ProviderPluginAuthStatus{}, err
+	}
+	res, err := decodeAuthResult(reply)
+	if err != nil {
+		return types.ProviderPluginAuthStatus{}, err
+	}
+	return authStatusFromResult(res), nil
+}
+
+func (s *system) LogoutAuth(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, req types.ProviderPluginAuthLogoutRequest) (types.ProviderPluginAuthStatus, error) {
+	record, instanceDir, mergedConfig, release, err := s.prepareServing(ctx, pluginID, instanceID, instanceConfig)
+	if err != nil {
+		return types.ProviderPluginAuthStatus{}, err
+	}
+	defer release()
+
+	accountID := strings.TrimSpace(req.AccountID)
+	if accountID != "" && !record.manifest.MultiAccountAuth {
+		return types.ProviderPluginAuthStatus{}, pluginInvalid("provider plugin does not support per-account logout: "+record.manifest.ID, nil)
+	}
+	msg := proto.NewMessage(proto.MessageAuthLogout)
+	msg.InstanceID = strings.TrimSpace(instanceID)
+	msg.InstanceDataDir = instanceDir
+	msg.InstanceConfig = mergedConfig
+	msg.AccountID = accountID
+	msg.TimeoutMs = s.timeout.Milliseconds()
+
+	reply, err := s.withSessionUnary(ctx, record, msg, s.timeout)
+	if err != nil {
+		return types.ProviderPluginAuthStatus{}, err
 	}
 	if reply.Status != "" && reply.Status != proto.StatusSuccess {
-		return pluginExecutionFailed(nonEmpty(reply.Error, "provider plugin logout failed"), nil)
+		return types.ProviderPluginAuthStatus{}, pluginExecutionFailed(nonEmpty(reply.Error, "provider plugin logout failed"), nil)
 	}
-	return nil
+	if reply.Auth == nil {
+		return types.ProviderPluginAuthStatus{Authenticated: false}, nil
+	}
+	res, err := decodeAuthResult(reply)
+	if err != nil {
+		return types.ProviderPluginAuthStatus{}, err
+	}
+	return authStatusFromResult(res), nil
 }
 
 func (s *system) ListModels(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, timeout time.Duration) ([]types.ModelInfo, error) {
@@ -308,5 +345,47 @@ func decodeAuthResult(reply proto.Message) (types.ProviderPluginAuthResult, erro
 		ExpiresAt:       strings.TrimSpace(reply.Auth.ExpiresAt),
 		NeedsReauth:     reply.Auth.NeedsReauth,
 		Message:         strings.TrimSpace(reply.Auth.Message),
+		ActiveAccountID: strings.TrimSpace(reply.Auth.ActiveAccountID),
+		Accounts:        decodeAuthAccounts(reply.Auth.Accounts),
 	}, nil
+}
+
+func decodeAuthAccounts(entries []proto.AuthAccount) []types.ProviderPluginAuthAccount {
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]types.ProviderPluginAuthAccount, 0, len(entries))
+	for _, entry := range entries {
+		id := strings.TrimSpace(entry.ID)
+		if id == "" {
+			continue
+		}
+		out = append(out, types.ProviderPluginAuthAccount{
+			ID:          id,
+			Label:       strings.TrimSpace(entry.Label),
+			Email:       strings.TrimSpace(entry.Email),
+			MethodID:    strings.TrimSpace(entry.MethodID),
+			Active:      entry.Active,
+			ExpiresAt:   strings.TrimSpace(entry.ExpiresAt),
+			NeedsReauth: entry.NeedsReauth,
+			Message:     strings.TrimSpace(entry.Message),
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func authStatusFromResult(res types.ProviderPluginAuthResult) types.ProviderPluginAuthStatus {
+	return types.ProviderPluginAuthStatus{
+		Authenticated:   res.Authenticated,
+		AccountLabel:    res.AccountLabel,
+		MethodID:        res.MethodID,
+		ExpiresAt:       res.ExpiresAt,
+		NeedsReauth:     res.NeedsReauth,
+		Message:         res.Message,
+		ActiveAccountID: res.ActiveAccountID,
+		Accounts:        res.Accounts,
+	}
 }

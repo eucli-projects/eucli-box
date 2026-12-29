@@ -141,12 +141,19 @@ func TestProviderPluginLifecycleAuthModelsAndHTTPProxy(t *testing.T) {
 	}
 
 	// 6. 退出登录清空实例凭据
-	if err := sys.LogoutAuth(ctx, "demo-provider", "inst-a", cfgA); err != nil {
-		t.Fatalf("LogoutAuth() error = %v", err)
+	if statusAfter, err := sys.LogoutAuth(ctx, "demo-provider", "inst-a", cfgA, types.ProviderPluginAuthLogoutRequest{}); err != nil || statusAfter.Authenticated {
+		t.Fatalf("LogoutAuth() = %+v err = %v", statusAfter, err)
 	}
 	statusAfterLogout, err := sys.AuthStatus(ctx, "demo-provider", "inst-a", cfgA)
 	if err != nil || statusAfterLogout.Authenticated {
 		t.Fatalf("expected unauthenticated after logout, got %+v err=%v", statusAfterLogout, err)
+	}
+	// 单账号插件拒绝 auth_select 与定向单账号退出
+	if _, err := sys.SelectAuthAccount(ctx, "demo-provider", "inst-a", cfgA, types.ProviderPluginAuthSelectRequest{AccountID: "acct-1"}); err == nil {
+		t.Fatalf("expected single-account plugin to reject SelectAuthAccount")
+	}
+	if _, err := sys.LogoutAuth(ctx, "demo-provider", "inst-a", cfgA, types.ProviderPluginAuthLogoutRequest{AccountID: "acct-1"}); err == nil {
+		t.Fatalf("expected single-account plugin to reject targeted LogoutAuth")
 	}
 
 	// 7. 停用插件后服役闸门拒绝调用
@@ -266,5 +273,80 @@ func TestProviderPluginImportPackageAndManagedDiscovery(t *testing.T) {
 	rawView, _ := json.Marshal(list[0])
 	if !strings.Contains(string(rawView), `"imported-provider"`) {
 		t.Fatalf("unexpected serialized summary: %s", string(rawView))
+	}
+}
+
+func TestProviderPluginMultiAccountAuthManualSwitchAndLogout(t *testing.T) {
+	sourceDir := t.TempDir()
+	dataDir := t.TempDir()
+	installStubProviderPluginWithOptions(t, sourceDir, "multi-provider", "0.1.0", true, true)
+
+	sys, err := NewSystem(Config{
+		SourceDir:  sourceDir,
+		DataDir:    dataDir,
+		BoxVersion: "0.1.43",
+		Timeout:    5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewSystem() error = %v", err)
+	}
+	ctx := context.Background()
+	if err := sys.Start(ctx); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	defer func() { _ = sys.Shutdown(context.Background()) }()
+
+	// 清单与详情暴露 multiAccountAuth 标志
+	list, err := sys.ListPlugins(ctx)
+	if err != nil || len(list) != 1 || !list[0].MultiAccountAuth {
+		t.Fatalf("expected MultiAccountAuth=true in list, got %+v err=%v", list, err)
+	}
+	view, err := sys.LoadPlugin(ctx, "multi-provider")
+	if err != nil || !view.MultiAccountAuth {
+		t.Fatalf("expected MultiAccountAuth=true in view, got %+v err=%v", view, err)
+	}
+
+	cfg := map[string]any{"region": "cn"}
+	// 连续登录两个账号
+	s1, err := sys.StartAuth(ctx, "multi-provider", "inst-m", cfg, types.ProviderPluginAuthStartRequest{MethodID: "browser"})
+	if err != nil || s1.AuthSessionID == "" {
+		t.Fatalf("StartAuth #1 = %+v err=%v", s1, err)
+	}
+	p1, err := sys.PollAuth(ctx, "multi-provider", "inst-m", cfg, types.ProviderPluginAuthPollRequest{AuthSessionID: s1.AuthSessionID})
+	if err != nil || !p1.Authenticated || p1.ActiveAccountID != "acct-1" || len(p1.Accounts) != 1 {
+		t.Fatalf("PollAuth #1 = %+v err=%v", p1, err)
+	}
+
+	s2, err := sys.StartAuth(ctx, "multi-provider", "inst-m", cfg, types.ProviderPluginAuthStartRequest{MethodID: "browser"})
+	if err != nil || s2.AuthSessionID == "" {
+		t.Fatalf("StartAuth #2 = %+v err=%v", s2, err)
+	}
+	p2, err := sys.PollAuth(ctx, "multi-provider", "inst-m", cfg, types.ProviderPluginAuthPollRequest{AuthSessionID: s2.AuthSessionID})
+	if err != nil || len(p2.Accounts) != 2 || p2.ActiveAccountID != "acct-1" {
+		t.Fatalf("PollAuth #2 should preserve existing active account until manual switch, got %+v err=%v", p2, err)
+	}
+
+	// 手动切换生效账号为 acct-2
+	switched, err := sys.SelectAuthAccount(ctx, "multi-provider", "inst-m", cfg, types.ProviderPluginAuthSelectRequest{AccountID: "acct-2"})
+	if err != nil || !switched.Authenticated || switched.ActiveAccountID != "acct-2" || switched.AccountLabel != "User 2" {
+		t.Fatalf("SelectAuthAccount(acct-2) = %+v err=%v", switched, err)
+	}
+
+	// 退出当前生效账号 acct-2：只删除 acct-2，不静默切回 acct-1
+	afterLogoutOne, err := sys.LogoutAuth(ctx, "multi-provider", "inst-m", cfg, types.ProviderPluginAuthLogoutRequest{AccountID: "acct-2"})
+	if err != nil || afterLogoutOne.Authenticated || afterLogoutOne.ActiveAccountID != "" || len(afterLogoutOne.Accounts) != 1 || afterLogoutOne.Accounts[0].ID != "acct-1" {
+		t.Fatalf("targeted LogoutAuth(acct-2) = %+v err=%v", afterLogoutOne, err)
+	}
+
+	// 手动切回 acct-1
+	reselected, err := sys.SelectAuthAccount(ctx, "multi-provider", "inst-m", cfg, types.ProviderPluginAuthSelectRequest{AccountID: "acct-1"})
+	if err != nil || !reselected.Authenticated || reselected.ActiveAccountID != "acct-1" {
+		t.Fatalf("SelectAuthAccount(acct-1) = %+v err=%v", reselected, err)
+	}
+
+	// 全部退出
+	afterLogoutAll, err := sys.LogoutAuth(ctx, "multi-provider", "inst-m", cfg, types.ProviderPluginAuthLogoutRequest{})
+	if err != nil || afterLogoutAll.Authenticated || len(afterLogoutAll.Accounts) != 0 {
+		t.Fatalf("full LogoutAuth = %+v err=%v", afterLogoutAll, err)
 	}
 }

@@ -55,6 +55,7 @@ type ProviderPluginManifest struct {
 	Hosting               ProviderPluginHosting      `json:"hosting"`
 	Binaries              []ProviderPluginBinary     `json:"binaries"`
 	DefaultProtocol       ProviderProtocol           `json:"defaultProtocol"`
+	MultiAccountAuth      bool                       `json:"multiAccountAuth,omitempty"`
 	ConfigSchema          map[string]any             `json:"configSchema,omitempty"`
 	AuthMethods           []ProviderPluginAuthMethod `json:"authMethods,omitempty"`
 }
@@ -69,6 +70,7 @@ type ProviderPluginSummary struct {
 	Compatibility         CompatibilityStatus        `json:"compatibility"`
 	Hosting               ProviderPluginHosting      `json:"hosting"`
 	DefaultProtocol       ProviderProtocol           `json:"defaultProtocol,omitempty"`
+	MultiAccountAuth      bool                       `json:"multiAccountAuth,omitempty"`
 	AuthMethods           []ProviderPluginAuthMethod `json:"authMethods,omitempty"`
 	Status                string                     `json:"status"`
 	StatusMessage         string                     `json:"statusMessage,omitempty"`
@@ -91,6 +93,7 @@ type ProviderPluginView struct {
 	Compatibility         CompatibilityStatus        `json:"compatibility"`
 	Hosting               ProviderPluginHosting      `json:"hosting"`
 	DefaultProtocol       ProviderProtocol           `json:"defaultProtocol,omitempty"`
+	MultiAccountAuth      bool                       `json:"multiAccountAuth,omitempty"`
 	AuthMethods           []ProviderPluginAuthMethod `json:"authMethods,omitempty"`
 	Status                string                     `json:"status"`
 	StatusMessage         string                     `json:"statusMessage,omitempty"`
@@ -114,27 +117,51 @@ type ProviderPluginAuthPollRequest struct {
 	AuthSessionID string `json:"authSessionId"`
 }
 
+type ProviderPluginAuthSelectRequest struct {
+	AccountID string `json:"accountId"`
+}
+
+type ProviderPluginAuthLogoutRequest struct {
+	AccountID string `json:"accountId,omitempty"`
+}
+
+// ProviderPluginAuthAccount 表示同一供应商实例内已保存的单个登录账号（脱敏元数据）。
+type ProviderPluginAuthAccount struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	Email       string `json:"email,omitempty"`
+	MethodID    string `json:"methodId,omitempty"`
+	Active      bool   `json:"active,omitempty"`
+	ExpiresAt   string `json:"expiresAt,omitempty"`
+	NeedsReauth bool   `json:"needsReauth,omitempty"`
+	Message     string `json:"message,omitempty"`
+}
+
 type ProviderPluginAuthResult struct {
-	Status          string `json:"status"`
-	AuthSessionID   string `json:"authSessionId,omitempty"`
-	MethodID        string `json:"methodId,omitempty"`
-	VerificationURL string `json:"verificationUrl,omitempty"`
-	UserCode        string `json:"userCode,omitempty"`
-	Instructions    string `json:"instructions,omitempty"`
-	Authenticated   bool   `json:"authenticated,omitempty"`
-	AccountLabel    string `json:"accountLabel,omitempty"`
-	ExpiresAt       string `json:"expiresAt,omitempty"`
-	NeedsReauth     bool   `json:"needsReauth,omitempty"`
-	Message         string `json:"message,omitempty"`
+	Status          string                      `json:"status"`
+	AuthSessionID   string                      `json:"authSessionId,omitempty"`
+	MethodID        string                      `json:"methodId,omitempty"`
+	VerificationURL string                      `json:"verificationUrl,omitempty"`
+	UserCode        string                      `json:"userCode,omitempty"`
+	Instructions    string                      `json:"instructions,omitempty"`
+	Authenticated   bool                        `json:"authenticated,omitempty"`
+	AccountLabel    string                      `json:"accountLabel,omitempty"`
+	ExpiresAt       string                      `json:"expiresAt,omitempty"`
+	NeedsReauth     bool                        `json:"needsReauth,omitempty"`
+	Message         string                      `json:"message,omitempty"`
+	ActiveAccountID string                      `json:"activeAccountId,omitempty"`
+	Accounts        []ProviderPluginAuthAccount `json:"accounts,omitempty"`
 }
 
 type ProviderPluginAuthStatus struct {
-	Authenticated bool   `json:"authenticated"`
-	AccountLabel  string `json:"accountLabel,omitempty"`
-	MethodID      string `json:"methodId,omitempty"`
-	ExpiresAt     string `json:"expiresAt,omitempty"`
-	NeedsReauth   bool   `json:"needsReauth,omitempty"`
-	Message       string `json:"message,omitempty"`
+	Authenticated   bool                        `json:"authenticated"`
+	AccountLabel    string                      `json:"accountLabel,omitempty"`
+	MethodID        string                      `json:"methodId,omitempty"`
+	ExpiresAt       string                      `json:"expiresAt,omitempty"`
+	NeedsReauth     bool                        `json:"needsReauth,omitempty"`
+	Message         string                      `json:"message,omitempty"`
+	ActiveAccountID string                      `json:"activeAccountId,omitempty"`
+	Accounts        []ProviderPluginAuthAccount `json:"accounts,omitempty"`
 }
 
 // ProviderPluginHTTPRequest 是调度层委托供应商插件代理执行的标准协议请求。

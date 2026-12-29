@@ -243,7 +243,8 @@ type ProviderPluginSystem interface {
 	StartAuth(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, req types.ProviderPluginAuthStartRequest) (types.ProviderPluginAuthResult, error)
 	PollAuth(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, req types.ProviderPluginAuthPollRequest) (types.ProviderPluginAuthResult, error)
 	AuthStatus(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any) (types.ProviderPluginAuthStatus, error)
-	LogoutAuth(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any) error
+	SelectAuthAccount(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, req types.ProviderPluginAuthSelectRequest) (types.ProviderPluginAuthStatus, error)
+	LogoutAuth(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, req types.ProviderPluginAuthLogoutRequest) (types.ProviderPluginAuthStatus, error)
 	InstallPlugin(ctx context.Context, pluginID string) (types.ArtifactInstallState, error)
 	ImportPluginPackage(ctx context.Context, archivePath string) (types.ArtifactInstallState, error)
 	UpdatePlugin(ctx context.Context, pluginID string) (types.ArtifactInstallState, error)
