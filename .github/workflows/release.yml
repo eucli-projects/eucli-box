@@ -40,6 +40,12 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Install golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
+          install-only: true
+
       - name: Install gitleaks (Windows)
         shell: pwsh
         run: |
