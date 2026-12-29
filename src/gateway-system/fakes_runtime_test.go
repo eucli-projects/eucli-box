@@ -14,6 +14,8 @@ import (
 type fakeGatewayRuntime struct {
 	mu                        sync.Mutex
 	started                   types.RunRequest
+	startState                *types.RunState
+	startErr                  error
 	runs                      map[string]types.RunState
 	subscribers               []chan types.RunEvent
 	conversationImage         types.ConversationImageConfig
@@ -38,6 +40,12 @@ func (f *fakeGatewayRuntime) StartRun(ctx context.Context, request types.RunRequ
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.started = request
+	if f.startErr != nil {
+		return types.RunState{}, f.startErr
+	}
+	if f.startState != nil {
+		return *f.startState, nil
+	}
 	state := types.RunState{ID: "run-1", RoleID: request.RoleID, Status: types.RunStatusCreated}
 	f.runs[state.ID] = state
 	return state, nil

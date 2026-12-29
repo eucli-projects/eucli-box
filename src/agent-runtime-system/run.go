@@ -19,13 +19,25 @@ func (s *system) StartRun(ctx context.Context, request types.RunRequest) (types.
 	stream := (request.Stream == nil || *request.Stream) && !compactRun
 	runCtx, cancel := context.WithCancel(context.Background())
 	now := nowUTC()
-	state := types.RunState{ID: utils.NewID("run"), RoleID: request.RoleID, WorkspaceID: strings.TrimSpace(request.WorkspaceID), SessionID: request.SessionID, Stream: stream, Status: types.RunStatusCreated, CreatedAt: now, UpdatedAt: now}
+	state := types.RunState{ID: utils.NewID("run"), RoleID: request.RoleID, WorkspaceID: strings.TrimSpace(request.WorkspaceID), SessionID: strings.TrimSpace(request.SessionID), Stream: stream, Status: types.RunStatusCreated, CreatedAt: now, UpdatedAt: now}
 	modelOverride, _ := types.NormalizeModelOverrideCoordinate(modelOverrideFromRunRequest(request))
-	record := &runRecord{runID: state.ID, roleID: request.RoleID, workspaceID: state.WorkspaceID, state: state, stream: stream, streamInput: request.Stream, isCompactRun: compactRun, modelOverride: modelOverride, reasoningEffort: types.TrimReasoningEffort(request.ReasoningEffort), hookPromptSelection: types.NormalizeHookPromptSelection(request.HookPromptMode, request.HookPromptPresetID), hookPromptSelectionInput: hasHookPromptSelectionInput(request), cancel: cancel, inbox: newRunInbox()}
+	record := &runRecord{runID: state.ID, roleID: request.RoleID, workspaceID: state.WorkspaceID, requestParentMessageID: strings.TrimSpace(request.ParentMessageID), state: state, stream: stream, streamInput: request.Stream, isCompactRun: compactRun, modelOverride: modelOverride, reasoningEffort: types.TrimReasoningEffort(request.ReasoningEffort), hookPromptSelection: types.NormalizeHookPromptSelection(request.HookPromptMode, request.HookPromptPresetID), hookPromptSelectionInput: hasHookPromptSelectionInput(request), cancel: cancel, inbox: newRunInbox()}
 	if compactRun {
 		record.commandName = compactCommandName
 	}
+	// 同一把锁内原子裁决「汇入当前活动运行插话」还是「登记新运行」：
+	// 消除客户端、子代理及多端并发向同一运行中会话发送消息时的竞态窗口与平行撞车。
 	s.mu.Lock()
+	interjectedState, interjectSource, interjectUpdate, interjected, interjectErr := s.tryInterjectStartRunLocked(request, now)
+	if interjected {
+		s.mu.Unlock()
+		cancel()
+		if interjectErr != nil {
+			return types.RunState{}, interjectErr
+		}
+		s.publish(interjectSource, types.RunEventTypeInterjectionQueueUpdated, interjectUpdate)
+		return interjectedState, nil
+	}
 	s.runs[state.ID] = record
 	s.mu.Unlock()
 	state, contextSession, err := s.startRun(ctx, record, request)
@@ -33,8 +45,10 @@ func (s *system) StartRun(ctx context.Context, request types.RunRequest) (types.
 		cancel()
 		s.failRunStateOnly(record, err)
 		if failed, ok := s.getRunState(record.runID); ok {
+			failed.DeliveryMode = types.RunDeliveryModeStarted
 			return failed, nil
 		}
+		state.DeliveryMode = types.RunDeliveryModeStarted
 		return state, nil
 	}
 	if compactRun {
@@ -42,6 +56,7 @@ func (s *system) StartRun(ctx context.Context, request types.RunRequest) (types.
 	} else {
 		go s.continueRun(runCtx, record, contextSession)
 	}
+	state.DeliveryMode = types.RunDeliveryModeStarted
 	return state, nil
 }
 
@@ -155,11 +170,10 @@ func (s *system) startRun(ctx context.Context, record *runRecord, request types.
 	}
 	record.session = session
 	record.messageParent = assistantParent
-	record.anchorMessageID = assistantParent.ID
 	if !compactRun && runOriginMarksInputMessage(origin) {
 		markRunInputMessage(record, assistantParent)
 	}
-	markRunDependencyMessages(record, contextSession.Messages)
+	s.setRunAnchorAndDependencies(record, assistantParent.ID, contextSession.Messages)
 	if compactRun && s.hasActiveRunInDependencyPath(record) {
 		return state, types.Session{}, runtimeStateInvalid("当前分支路径仍有运行中的任务，请完成后再压缩", nil)
 	}
@@ -434,17 +448,15 @@ func (s *system) resetSessionTailRun(ctx context.Context, record *runRecord) (ty
 	contextSession = compactedContextSession(contextSession)
 	record.session = session
 	record.messageParent = assistantParent
-	record.anchorMessageID = assistantParent.ID
 	record.activeAssistantID = ""
 	resetRunTurnModelFacts(record)
 	record.ownedMessageIDs = nil
 	record.deletedMessageIDs = nil
-	record.dependencyIDs = nil
 	record.messageSnapshots = nil
 	s.discardToolConfirmations(record)
 	record.forceBranchReply = false
 	record.forceNewAssistantReply = true
-	markRunDependencyMessages(record, contextSession.Messages)
+	s.resetRunAnchorAndDependencies(record, assistantParent.ID, contextSession.Messages)
 	if err := s.setRunMessageIDs(record.runID, assistantParent.ID, assistantParent.ID); err != nil {
 		return types.Session{}, err
 	}

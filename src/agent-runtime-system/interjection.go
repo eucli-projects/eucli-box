@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -36,18 +37,27 @@ func (s *system) EnqueueRunInterjection(ctx context.Context, runID string, reque
 	}
 
 	now := nowUTC()
-	entry := queuedInterjection{
-		id:          utils.NewID("interjection"),
-		message:     normalized.Message,
-		attachments: normalized.Attachments,
-		createdAt:   now,
-	}
-
 	s.mu.Lock()
 	record, err := s.lookupInterjectionTargetLocked(runID)
 	if err != nil {
 		s.mu.Unlock()
 		return types.RunInterjectionMutationResult{}, err
+	}
+	res, source, update := enqueueIntoRecordLocked(record, normalized, now)
+	s.mu.Unlock()
+
+	s.publish(source, types.RunEventTypeInterjectionQueueUpdated, update)
+	return res, nil
+}
+
+// enqueueIntoRecordLocked 在持有 s.mu 时把已规范化的插话原子压入活动运行的队列，
+// 供显式 EnqueueRunInterjection 与 StartRun 自动汇入共用同一套原子状态变更。
+func enqueueIntoRecordLocked(record *runRecord, normalized types.RunInterjectionRequest, now time.Time) (types.RunInterjectionMutationResult, eventSource, types.RunInterjectionQueueUpdate) {
+	entry := queuedInterjection{
+		id:          utils.NewID("interjection"),
+		message:     normalized.Message,
+		attachments: normalized.Attachments,
+		createdAt:   now,
 	}
 	record.interjections = append(record.interjections, entry)
 	record.interjectionRevision++
@@ -57,17 +67,108 @@ func (s *system) EnqueueRunInterjection(ctx context.Context, runID string, reque
 	sessionID := record.state.SessionID
 	source := eventSourceFromRecord(record)
 	update := buildInterjectionQueueUpdateLocked(record, types.RunInterjectionActionEnqueued, items, nil, "", now)
-	s.mu.Unlock()
-
-	s.publish(source, types.RunEventTypeInterjectionQueueUpdated, update)
 	return types.RunInterjectionMutationResult{
-		RunID:     runID,
+		RunID:     record.runID,
 		SessionID: sessionID,
 		Item:      &itemView,
 		Revision:  revision,
 		Items:     items,
 		UpdatedAt: now,
-	}, nil
+	}, source, update
+}
+
+// tryInterjectStartRunLocked 在 StartRun 持锁裁决期间判定本次消息请求是否应原子汇入既有活动运行。
+// 规则：
+//   - 仅作用于普通消息追加（RunOriginMessage、非 /compact、已指定 sessionID）；
+//   - 若调用方未指定 parentMessageId（如子代理、主线续发、外部接口），命中同会话当前活动运行即自动插话；
+//   - 若调用方指定了 parentMessageId，仅当该节点位于某活动运行的前沿（输入/最新/自有消息或起跑中同锚点）才自动插话；
+//     指定历史祖先节点或其它空闲分支节点时返回 handled=false，保留显式平行分叉语义。
+func (s *system) tryInterjectStartRunLocked(request types.RunRequest, now time.Time) (types.RunState, eventSource, types.RunInterjectionQueueUpdate, bool, error) {
+	target, ok := s.findActiveInterjectionTargetLocked(request)
+	if !ok {
+		return types.RunState{}, eventSource{}, types.RunInterjectionQueueUpdate{}, false, nil
+	}
+	if target.isCompactRun || strings.TrimSpace(target.commandName) != "" {
+		return types.RunState{}, eventSource{}, types.RunInterjectionQueueUpdate{}, true, runtimeInterjectionUnsupported("current run does not accept interjections", nil)
+	}
+	normalized, err := normalizeAndValidateInterjectionRequest(types.RunInterjectionRequest{
+		Message:     request.Message,
+		Attachments: request.Attachments,
+	})
+	if err != nil {
+		return types.RunState{}, eventSource{}, types.RunInterjectionQueueUpdate{}, true, err
+	}
+	res, source, update := enqueueIntoRecordLocked(target, normalized, now)
+	snapshot := runStateSnapshot(target)
+	snapshot.DeliveryMode = types.RunDeliveryModeInterjected
+	snapshot.Interjection = &res
+	return snapshot, source, update, true, nil
+}
+
+// findActiveInterjectionTargetLocked 在持有 s.mu 时为普通消息请求定位同会话活动运行。
+func (s *system) findActiveInterjectionTargetLocked(request types.RunRequest) (*runRecord, bool) {
+	if isCompactRunRequest(request) || runOriginFromRequest(request) != types.RunOriginMessage {
+		return nil, false
+	}
+	sessionID := strings.TrimSpace(request.SessionID)
+	if sessionID == "" {
+		return nil, false
+	}
+	roleID := strings.TrimSpace(request.RoleID)
+	workspaceID := strings.TrimSpace(request.WorkspaceID)
+	parentMessageID := strings.TrimSpace(request.ParentMessageID)
+
+	candidates := make([]*runRecord, 0, 2)
+	for _, record := range s.runs {
+		if record == nil || !isActiveRunStatus(record.state.Status) {
+			continue
+		}
+		if strings.TrimSpace(record.state.SessionID) != sessionID {
+			continue
+		}
+		if strings.TrimSpace(record.roleID) != roleID || strings.TrimSpace(record.workspaceID) != workspaceID {
+			continue
+		}
+		candidates = append(candidates, record)
+	}
+	if len(candidates) == 0 {
+		return nil, false
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if !candidates[i].state.CreatedAt.Equal(candidates[j].state.CreatedAt) {
+			return candidates[i].state.CreatedAt.Before(candidates[j].state.CreatedAt)
+		}
+		return candidates[i].runID < candidates[j].runID
+	})
+	if parentMessageID == "" {
+		return candidates[len(candidates)-1], true
+	}
+	for index := len(candidates) - 1; index >= 0; index-- {
+		if runTargetsMessageLocked(candidates[index], parentMessageID) {
+			return candidates[index], true
+		}
+	}
+	return nil, false
+}
+
+// runTargetsMessageLocked 只读取受 s.mu 保护或不可变的运行前沿字段，判断 parentMessageID 是否落在该活动运行的推进线上。
+func runTargetsMessageLocked(record *runRecord, messageID string) bool {
+	if record == nil || messageID == "" {
+		return false
+	}
+	inputID := strings.TrimSpace(record.state.InputMessageID)
+	lastID := strings.TrimSpace(record.state.LastMessageID)
+	if messageID == inputID || messageID == lastID {
+		return true
+	}
+	if _, ok := record.liveOwnedMessageIDs[messageID]; ok {
+		return true
+	}
+	// 运行尚在起跑准备阶段（尚未落定首条消息标识）时，同锚点连发自动汇入同一运行。
+	if inputID == "" && lastID == "" && strings.TrimSpace(record.requestParentMessageID) == messageID {
+		return true
+	}
+	return false
 }
 
 // ListRunInterjections 返回指定运行当前未消费的插话队列只读快照。

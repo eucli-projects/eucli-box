@@ -105,13 +105,14 @@ type system struct {
 }
 
 type runRecord struct {
-	runID       string
-	roleID      string
-	workspaceID string
-	state       types.RunState
-	session     types.Session
-	terminalAt  time.Time
-	origin      types.RunOrigin
+	runID                  string
+	roleID                 string
+	workspaceID            string
+	requestParentMessageID string
+	state                  types.RunState
+	session                types.Session
+	terminalAt             time.Time
+	origin                 types.RunOrigin
 	// sessionMu 保护会话与消息部件的写入：工具执行协程在运行期会并发地
 	// 把别处的待确认投影到本运行的部件上，与主干的工具结果写入互斥。
 	sessionMu                   sync.Mutex

@@ -410,21 +410,33 @@ type RunRequest struct {
 	PermissionMode     SessionPermissionMode `json:"permissionMode,omitempty"`
 }
 
+// RunDeliveryMode 表示一次 StartRun 受理的投递方式：新起跑，或原子汇入目标会话当前活动运行的插话队列。
+type RunDeliveryMode string
+
+const (
+	// RunDeliveryModeStarted 表示本次请求新启动了一条运行。
+	RunDeliveryModeStarted RunDeliveryMode = "started"
+	// RunDeliveryModeInterjected 表示本次请求原子汇入了目标会话当前活动运行的插话队列。
+	RunDeliveryModeInterjected RunDeliveryMode = "interjected"
+)
+
 type RunState struct {
-	ID                   string        `json:"id"`
-	RoleID               string        `json:"roleId"`
-	WorkspaceID          string        `json:"workspaceId,omitempty"`
-	SessionID            string        `json:"sessionId"`
-	InputMessageID       string        `json:"inputMessageId,omitempty"`
-	LastMessageID        string        `json:"lastMessageId,omitempty"`
-	DependencyMessageIDs []string      `json:"dependencyMessageIds,omitempty"`
-	Stream               bool          `json:"stream,omitempty"`
-	Status               RunStatus     `json:"status"`
-	Reason               string        `json:"reason,omitempty"`
-	Retry                *RunRetryInfo `json:"retry"`
-	Error                *ErrorPayload `json:"error,omitempty"`
-	CreatedAt            time.Time     `json:"createdAt"`
-	UpdatedAt            time.Time     `json:"updatedAt"`
+	ID                   string                         `json:"id"`
+	RoleID               string                         `json:"roleId"`
+	WorkspaceID          string                         `json:"workspaceId,omitempty"`
+	SessionID            string                         `json:"sessionId"`
+	InputMessageID       string                         `json:"inputMessageId,omitempty"`
+	LastMessageID        string                         `json:"lastMessageId,omitempty"`
+	DependencyMessageIDs []string                       `json:"dependencyMessageIds,omitempty"`
+	Stream               bool                           `json:"stream,omitempty"`
+	Status               RunStatus                      `json:"status"`
+	Reason               string                         `json:"reason,omitempty"`
+	Retry                *RunRetryInfo                  `json:"retry"`
+	Error                *ErrorPayload                  `json:"error,omitempty"`
+	DeliveryMode         RunDeliveryMode                `json:"deliveryMode,omitempty"`
+	Interjection         *RunInterjectionMutationResult `json:"interjection,omitempty"`
+	CreatedAt            time.Time                      `json:"createdAt"`
+	UpdatedAt            time.Time                      `json:"updatedAt"`
 }
 
 // RunMessageDelta 只承载某条助手消息本次新增的变化：
