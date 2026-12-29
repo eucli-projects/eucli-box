@@ -3,8 +3,10 @@ package agentruntime
 import (
 	"context"
 	"testing"
+	"time"
 
 	apperrors "eucli-box/pkg/errors"
+	"eucli-box/pkg/types"
 )
 
 // TestModelRetryDecisionSkipsExhaustedModelGroup 钉住运行时不叠加兜底：
@@ -70,5 +72,135 @@ func TestModelRetryDecisionHandlesInStreamTransientErrors(t *testing.T) {
 				t.Fatalf("Message = %q, want %q", decision.Message, tc.wantMessage)
 			}
 		})
+	}
+}
+
+// TestModelRetryBeforeFirstTokenDoesNotRepublishPreviousAssistant 钉住跨轮重试广播边界：
+// 工具回合收口后进入下一轮模型请求，在新一轮尚未创建助手消息（首字前）触发自动重试时，
+// 只能发布 run_retrying，绝不能回退到 messageParent 重新把上一轮已完成的助手消息带 retry 广播出去。
+func TestModelRetryBeforeFirstTokenDoesNotRepublishPreviousAssistant(t *testing.T) {
+	fakes := newRuntimeFakes()
+	fakes.provider.responses = []types.ModelResponse{
+		{ID: "m1", ToolIntents: []types.ToolIntent{{ID: "call-1", ToolName: "file-reader", Arguments: map[string]any{"path": "README.md"}}}},
+		{},
+		{ID: "m3", Content: "all done"},
+	}
+	fakes.provider.errors = []error{
+		nil,
+		retryableProviderServiceError("upstream temporarily busy", "1"),
+		nil,
+	}
+	system := newTestRuntime(t, fakes, Config{})
+	events, unsubscribe, err := system.Subscribe(context.Background())
+	if err != nil {
+		t.Fatalf("Subscribe() error = %v", err)
+	}
+	defer unsubscribe()
+
+	state, err := system.StartRun(context.Background(), types.RunRequest{
+		RoleID:  "developer",
+		Stream:  types.BoolPtr(false),
+		Message: "check readme",
+	})
+	if err != nil {
+		t.Fatalf("StartRun() error = %v", err)
+	}
+
+	var sawRetrying bool
+	var retryUpdates []types.RunAssistantMessageUpdate
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case evt := <-events:
+			if evt.RunID != state.ID {
+				continue
+			}
+			switch evt.Type {
+			case "run_retrying":
+				sawRetrying = true
+			case "assistant_message_update":
+				if payload, ok := evt.Payload.(types.RunAssistantMessageUpdate); ok && payload.Retry != nil {
+					retryUpdates = append(retryUpdates, payload)
+				}
+			case "run_completed", "run_failed", "run_cancelled":
+				if evt.Type != "run_completed" {
+					t.Fatalf("terminal event = %s, want run_completed", evt.Type)
+				}
+				if !sawRetrying {
+					t.Fatalf("expected run_retrying event before completion")
+				}
+				if len(retryUpdates) != 0 {
+					t.Fatalf("unexpected assistant_message_update with retry targeting previous assistant: %#v", retryUpdates)
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for run %s completion", state.ID)
+		}
+	}
+}
+
+// TestStreamRetryAfterPartialOutputPublishesRolledBackActiveAssistant 钉住同轮流式回滚广播：
+// 当本轮已经吐出部分流式内容（存在 activeAssistantID）再遭遇可重试失败时，
+// 回滚清空后仍应广播本轮助手消息更新，让客户端立刻清掉半成品并保持重试态。
+func TestStreamRetryAfterPartialOutputPublishesRolledBackActiveAssistant(t *testing.T) {
+	fakes := newRuntimeFakes()
+	fakes.provider.streamEventsBatches = [][]types.ModelStreamEvent{
+		{{Type: types.ModelStreamEventContentDelta, ContentDelta: "stale partial", Content: "stale partial", CreatedAt: time.Now().UTC()}},
+		{{Type: types.ModelStreamEventContentDelta, ContentDelta: "clean answer", Content: "clean answer", CreatedAt: time.Now().UTC()}},
+	}
+	fakes.provider.streamPostErrors = []error{
+		retryableProviderServiceError("upstream temporarily busy", "1"),
+		nil,
+	}
+	fakes.provider.streamResponses = []types.ModelResponse{
+		{ID: "m1"},
+		{ID: "m2", Content: "clean answer"},
+	}
+	system := newTestRuntime(t, fakes, Config{})
+	events, unsubscribe, err := system.Subscribe(context.Background())
+	if err != nil {
+		t.Fatalf("Subscribe() error = %v", err)
+	}
+	defer unsubscribe()
+
+	state, err := system.StartRun(context.Background(), types.RunRequest{
+		RoleID:  "developer",
+		Stream:  types.BoolPtr(true),
+		Message: "stream please",
+	})
+	if err != nil {
+		t.Fatalf("StartRun() error = %v", err)
+	}
+
+	var rolledBackRetryUpdate *types.RunAssistantMessageUpdate
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case evt := <-events:
+			if evt.RunID != state.ID {
+				continue
+			}
+			switch evt.Type {
+			case "assistant_message_update":
+				if payload, ok := evt.Payload.(types.RunAssistantMessageUpdate); ok && payload.Retry != nil {
+					copied := payload
+					rolledBackRetryUpdate = &copied
+				}
+			case "run_completed", "run_failed", "run_cancelled":
+				if evt.Type != "run_completed" {
+					t.Fatalf("terminal event = %s, want run_completed", evt.Type)
+				}
+				if rolledBackRetryUpdate == nil {
+					t.Fatalf("expected rolled-back active assistant update with retry")
+				}
+				if rolledBackRetryUpdate.Message.Content != "" {
+					t.Fatalf("rolled-back retry message content = %q, want empty", rolledBackRetryUpdate.Message.Content)
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for run %s completion", state.ID)
+		}
 	}
 }

@@ -214,6 +214,17 @@ func (s *system) publishAssistantMessageUpdate(record *runRecord) {
 	s.publishRunMessageUpdate(record, "assistant_message_update", message)
 }
 
+// publishActiveAssistantMessageUpdate 只广播本轮正在生成的助手消息（activeAssistantID），
+// 绝不回退到 record.messageParent，避免新一轮首字前重试把上一轮已完成助手消息误广播为重试态。
+func (s *system) publishActiveAssistantMessageUpdate(record *runRecord) {
+	message, ok := activeRunAssistant(record)
+	if !ok {
+		return
+	}
+	s.recordPublishedMessage(record, message)
+	s.publishRunMessageUpdate(record, "assistant_message_update", message)
+}
+
 // publishedMessageState 是某个助手消息上一次已发布内容的基线；
 // 流式增量通过与它求差得到，保证“同一份变化只发一次”。
 type publishedMessageState struct {
