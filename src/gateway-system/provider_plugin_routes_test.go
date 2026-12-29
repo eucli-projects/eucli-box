@@ -12,12 +12,14 @@ import (
 )
 
 type fakeGatewayProviderPlugins struct {
-	list        []types.ProviderPluginSummary
-	detail      types.ProviderPluginView
-	reordered   []string
-	authStarted types.ProviderPluginAuthStartRequest
-	authPolled  types.ProviderPluginAuthPollRequest
-	loggedOut   bool
+	list            []types.ProviderPluginSummary
+	detail          types.ProviderPluginView
+	reordered       []string
+	authStarted     types.ProviderPluginAuthStartRequest
+	authPolled      types.ProviderPluginAuthPollRequest
+	selectedAccount string
+	logoutReq       types.ProviderPluginAuthLogoutRequest
+	loggedOut       bool
 }
 
 func (f *fakeGatewayProviderPlugins) ListPlugins(_ context.Context) ([]types.ProviderPluginSummary, error) {
@@ -63,12 +65,25 @@ func (f *fakeGatewayProviderPlugins) PollAuth(_ context.Context, _ string, _ str
 }
 
 func (f *fakeGatewayProviderPlugins) AuthStatus(_ context.Context, _ string, _ string, _ map[string]any) (types.ProviderPluginAuthStatus, error) {
-	return types.ProviderPluginAuthStatus{Authenticated: !f.loggedOut, AccountLabel: "user@workbuddy"}, nil
+	return types.ProviderPluginAuthStatus{Authenticated: !f.loggedOut, AccountLabel: "user@workbuddy", ActiveAccountID: f.selectedAccount}, nil
 }
 
-func (f *fakeGatewayProviderPlugins) LogoutAuth(_ context.Context, _ string, _ string, _ map[string]any) error {
+func (f *fakeGatewayProviderPlugins) SelectAuthAccount(_ context.Context, _ string, _ string, _ map[string]any, req types.ProviderPluginAuthSelectRequest) (types.ProviderPluginAuthStatus, error) {
+	f.selectedAccount = req.AccountID
+	return types.ProviderPluginAuthStatus{
+		Authenticated:   true,
+		AccountLabel:    "user-" + req.AccountID,
+		ActiveAccountID: req.AccountID,
+		Accounts: []types.ProviderPluginAuthAccount{
+			{ID: req.AccountID, Label: "user-" + req.AccountID, Active: true},
+		},
+	}, nil
+}
+
+func (f *fakeGatewayProviderPlugins) LogoutAuth(_ context.Context, _ string, _ string, _ map[string]any, req types.ProviderPluginAuthLogoutRequest) (types.ProviderPluginAuthStatus, error) {
+	f.logoutReq = req
 	f.loggedOut = true
-	return nil
+	return types.ProviderPluginAuthStatus{Authenticated: false}, nil
 }
 
 func (f *fakeGatewayProviderPlugins) InstallPlugin(_ context.Context, pluginID string) (types.ArtifactInstallState, error) {
@@ -167,8 +182,14 @@ func TestProviderPluginGatewayRoutesAndAuthFlow(t *testing.T) {
 	if rec := doReq(http.MethodGet, "/api/providers/wb-1/plugin-auth/status", nil); rec.Code != http.StatusOK {
 		t.Fatalf("auth status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if rec := doReq(http.MethodPost, "/api/providers/wb-1/plugin-auth/logout", map[string]any{}); rec.Code != http.StatusOK || !pplugins.loggedOut {
-		t.Fatalf("auth logout status=%d loggedOut=%v", rec.Code, pplugins.loggedOut)
+	if rec := doReq(http.MethodPost, "/api/providers/wb-1/plugin-auth/select", types.ProviderPluginAuthSelectRequest{AccountID: "acct-2"}); rec.Code != http.StatusOK || pplugins.selectedAccount != "acct-2" {
+		t.Fatalf("auth select status=%d selected=%q body=%s", rec.Code, pplugins.selectedAccount, rec.Body.String())
+	}
+	if rec := doReq(http.MethodPost, "/api/providers/wb-1/plugin-auth/logout", types.ProviderPluginAuthLogoutRequest{AccountID: "acct-2"}); rec.Code != http.StatusOK || !pplugins.loggedOut || pplugins.logoutReq.AccountID != "acct-2" {
+		t.Fatalf("auth logout(accountId) status=%d loggedOut=%v req=%+v", rec.Code, pplugins.loggedOut, pplugins.logoutReq)
+	}
+	if rec := doReq(http.MethodPost, "/api/providers/wb-1/plugin-auth/logout", map[string]any{}); rec.Code != http.StatusOK || !pplugins.loggedOut || pplugins.logoutReq.AccountID != "" {
+		t.Fatalf("auth logout(all) status=%d loggedOut=%v req=%+v", rec.Code, pplugins.loggedOut, pplugins.logoutReq)
 	}
 	// 统一操作列表包含供应商插件任务
 	if rec := doReq(http.MethodGet, "/api/artifact-operations", nil); rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"provider-plugin"`)) {

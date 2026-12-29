@@ -37,7 +37,7 @@
 ### 1. 插件清单（`manifest.json`）
 
 - **必选字段**：`protocolVersion`（当前 `1`）、`id`、`name`、`description`、`version`、`eucliBoxCompatibility`、`hosting`、`binaries`（每项声明 `goos`、`goarch`、`path`，路径严禁越出插件目录）、`defaultProtocol`（`openai` / `anthropic_latest` / `anthropic_legacy`）。
-- **可选字段**：`configSchema`（宿主据此校验实例配置枚举值等约束）、`authMethods`（声明插件支持的交互式认证方式，每项含唯一 `id`、`label`、`type` 为 `browser` 或 `manual` 及可选 `inputSchema`）。
+- **可选字段**：`configSchema`（宿主据此校验实例配置枚举值等约束）、`multiAccountAuth`（布尔值，默认 `false`；声明为 `true` 时支持在单个供应商实例内保存多个已登录账号、手动切换当前生效账号与按账号退出，绝不自动轮询）、`authMethods`（声明插件支持的交互式认证方式，每项含唯一 `id`、`label`、`type` 为 `browser` 或 `manual` 及可选 `inputSchema`）。
 - **默认配置**：插件目录内须提供 `config.json`，每次调用前与供应商实例的 `pluginConfig` 合并并按 `configSchema` 校验。
 
 ### 2. 进程托管策略（`hosting`）
@@ -89,8 +89,9 @@
 | --- | --- | --- | --- |
 | 启动认证 | `auth_start`（`methodId`、`authInput`） | `auth_result`（`auth`） | 回报 `status`（`pending`/`completed`/`failed`/`expired`）、`authSessionId`、`verificationUrl`、`userCode`、`instructions` |
 | 轮询认证 | `auth_poll`（`authSessionId`） | `auth_result`（`auth`） | 轮询异步登录直至终态；**真实凭据（Token/Cookie 等）仅由插件存于 `instanceDataDir`，协议绝不上报明文凭据** |
-| 查询认证态 | `auth_status` | `auth_result`（`auth`） | 回报 `authenticated`、`accountLabel`、`methodId`、`expiresAt`、`needsReauth`、`message` |
-| 注销认证 | `auth_logout` | `auth_result` | 清除目标 `instanceDataDir` 中的登录态，不影响同一插件下其他实例 |
+| 查询认证态 | `auth_status` | `auth_result`（`auth`） | 回报 `authenticated`、`accountLabel`、`methodId`、`expiresAt`、`needsReauth`、`message`；多账号插件额外回报 `activeAccountId` 与 `accounts` 列表（每项仅含脱敏账号元数据与 `active` 标记） |
+| 切换生效账号 | `auth_select`（`accountId`） | `auth_result`（`auth`） | 仅 `multiAccountAuth: true` 插件可用；显式切换当前生效账号并回报更新后的完整账号列表与激活状态 |
+| 注销认证 | `auth_logout`（可选 `accountId`） | `auth_result`（`auth`） | 省略 `accountId` 时清除目标 `instanceDataDir` 中全部登录态；多账号插件传入 `accountId` 时仅注销指定账号并回报剩余列表（若注销的是当前生效账号，不静默切往其他账号） |
 | 发现模型 | `list_models` | `models_result`（`models`） | 每项含 `id`、`name`、可选 `protocol`（缺省回落至 `defaultProtocol`）、`supportsReasoning`、`defaultReasoningEffort` |
 | 非流式代理 | `http_request`（`stream: false`） | `http_response` | 请求与响应正文经 `bodyBase64` 透传；携带 `modelId`、`protocol`、`method`、`path`、`headers`，返回 `statusCode`、`responseHeaders`、`status`/`error` |
 | 流式代理 | `http_request`（`stream: true`） | `http_head` → 0..N `http_chunk` → `http_end` | `http_head` 先回报状态码与响应头；`http_chunk` 以 `dataBase64` 持续传输原始字节分片且每帧重置空闲超时；`http_end` 标示流终态（`status`/`error`） |
@@ -113,8 +114,8 @@
 ### 3. 宿主 HTTP 网关入口
 
 - **插件托管与生命周期**：`GET /api/provider-plugins`、`GET /api/provider-plugins/{pluginID}`、`PUT /api/provider-plugins/order`、`PUT /api/provider-plugins/{pluginID}/enable|disable`、`POST /api/provider-plugins/import`、`POST /api/provider-plugins/{pluginID}/install|update|cancel`、`GET /api/provider-plugins/{pluginID}/install-state`。
-- **供应商实例认证**：`POST /api/providers/{providerID}/plugin-auth/start|poll|logout`、`GET /api/providers/{providerID}/plugin-auth/status`（仅接受 `connectionMode == "provider_plugin"` 的供应商，否则快速失败）。
+- **供应商实例认证**：`POST /api/providers/{providerID}/plugin-auth/start|poll|select|logout`、`GET /api/providers/{providerID}/plugin-auth/status`（仅接受 `connectionMode == "provider_plugin"` 的供应商，否则快速失败；`select` 与带 `accountId` 的 `logout` 仅对 `multiAccountAuth: true` 的插件放行）。
 
-<!-- edm-dep: pkg/providerplugin/protocol.go @ c59102b93590 -->
-<!-- edm-dep: src/provider-plugin-system/system.go @ c59102b93590 -->
+<!-- edm-dep: pkg/providerplugin/protocol.go @ 3c83bcfaa93b -->
+<!-- edm-dep: src/provider-plugin-system/system.go @ 3c83bcfaa93b -->
 <!-- edm-dep: src/provider-plugin-system/session.go @ 6a115c5a65f8 -->

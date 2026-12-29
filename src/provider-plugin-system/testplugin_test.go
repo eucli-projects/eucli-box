@@ -55,6 +55,10 @@ func buildStubProviderBinary(t *testing.T) string {
 }
 
 func installStubProviderPlugin(t *testing.T, root string, id string, version string, resident bool) string {
+	return installStubProviderPluginWithOptions(t, root, id, version, resident, false)
+}
+
+func installStubProviderPluginWithOptions(t *testing.T, root string, id string, version string, resident bool, multiAccountAuth bool) string {
 	t.Helper()
 	binSrc := buildStubProviderBinary(t)
 	pluginDir := filepath.Join(root, id)
@@ -95,7 +99,8 @@ func installStubProviderPlugin(t *testing.T, root string, id string, version str
 		Binaries: []types.ProviderPluginBinary{
 			{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Path: relBin},
 		},
-		DefaultProtocol: types.ProviderProtocolOpenAI,
+		DefaultProtocol:  types.ProviderProtocolOpenAI,
+		MultiAccountAuth: multiAccountAuth,
 		ConfigSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -217,14 +222,27 @@ type modelEntry struct {
 	DefaultReasoningEffort string ` + "`json:\"defaultReasoningEffort,omitempty\"`" + `
 }
 
+type authAccount struct {
+	ID          string ` + "`json:\"id\"`" + `
+	Label       string ` + "`json:\"label\"`" + `
+	Email       string ` + "`json:\"email,omitempty\"`" + `
+	MethodID    string ` + "`json:\"methodId,omitempty\"`" + `
+	Active      bool   ` + "`json:\"active,omitempty\"`" + `
+	ExpiresAt   string ` + "`json:\"expiresAt,omitempty\"`" + `
+	NeedsReauth bool   ` + "`json:\"needsReauth,omitempty\"`" + `
+	Message     string ` + "`json:\"message,omitempty\"`" + `
+}
+
 type authResult struct {
-	Status          string ` + "`json:\"status,omitempty\"`" + `
-	AuthSessionID   string ` + "`json:\"authSessionId,omitempty\"`" + `
-	MethodID        string ` + "`json:\"methodId,omitempty\"`" + `
-	VerificationURL string ` + "`json:\"verificationUrl,omitempty\"`" + `
-	Authenticated   bool   ` + "`json:\"authenticated,omitempty\"`" + `
-	AccountLabel    string ` + "`json:\"accountLabel,omitempty\"`" + `
-	Message         string ` + "`json:\"message,omitempty\"`" + `
+	Status          string        ` + "`json:\"status,omitempty\"`" + `
+	AuthSessionID   string        ` + "`json:\"authSessionId,omitempty\"`" + `
+	MethodID        string        ` + "`json:\"methodId,omitempty\"`" + `
+	VerificationURL string        ` + "`json:\"verificationUrl,omitempty\"`" + `
+	Authenticated   bool          ` + "`json:\"authenticated,omitempty\"`" + `
+	AccountLabel    string        ` + "`json:\"accountLabel,omitempty\"`" + `
+	ActiveAccountID string        ` + "`json:\"activeAccountId,omitempty\"`" + `
+	Accounts        []authAccount ` + "`json:\"accounts,omitempty\"`" + `
+	Message         string        ` + "`json:\"message,omitempty\"`" + `
 }
 
 type message struct {
@@ -248,7 +266,54 @@ type message struct {
 	Models          []modelEntry        ` + "`json:\"models,omitempty\"`" + `
 	MethodID        string              ` + "`json:\"methodId,omitempty\"`" + `
 	AuthSessionID   string              ` + "`json:\"authSessionId,omitempty\"`" + `
+	AccountID       string              ` + "`json:\"accountId,omitempty\"`" + `
 	Auth            *authResult         ` + "`json:\"auth,omitempty\"`" + `
+}
+
+type multiState struct {
+	ActiveID string        ` + "`json:\"activeId\"`" + `
+	Accounts []authAccount ` + "`json:\"accounts\"`" + `
+}
+
+func loadMulti(dir string) multiState {
+	raw, err := os.ReadFile(filepath.Join(dir, "multi-auth.json"))
+	if err != nil {
+		return multiState{}
+	}
+	var st multiState
+	_ = json.Unmarshal(raw, &st)
+	return st
+}
+
+func saveMulti(dir string, st multiState) {
+	_ = os.MkdirAll(dir, 0o755)
+	raw, _ := json.Marshal(st)
+	_ = os.WriteFile(filepath.Join(dir, "multi-auth.json"), raw, 0o600)
+}
+
+func buildMultiAuthResult(st multiState, status string, sid string) *authResult {
+	accounts := make([]authAccount, 0, len(st.Accounts))
+	var active *authAccount
+	for _, a := range st.Accounts {
+		a.Active = a.ID != "" && a.ID == st.ActiveID
+		accounts = append(accounts, a)
+		if a.Active {
+			cp := a
+			active = &cp
+		}
+	}
+	res := &authResult{
+		Status:          status,
+		AuthSessionID:   sid,
+		MethodID:        "browser",
+		ActiveAccountID: st.ActiveID,
+		Accounts:        accounts,
+	}
+	if active != nil {
+		res.Authenticated = !active.NeedsReauth
+		res.AccountLabel = active.Label
+	}
+	return res
 }
 
 func main() {
@@ -269,6 +334,8 @@ func main() {
 	var cancelMu sync.Mutex
 	cancels := map[string]chan struct{}{}
 	sessions := map[string]string{}
+	sessionSeq := 0
+	pluginID := ""
 
 	for {
 		var req message
@@ -277,6 +344,7 @@ func main() {
 		}
 		switch req.Type {
 		case "hello":
+			pluginID = req.PluginID
 			send(message{Type: "ready", PluginID: req.PluginID})
 		case "ping":
 			send(message{Type: "pong", Sequence: req.Sequence})
@@ -290,6 +358,11 @@ func main() {
 			}
 			cancelMu.Unlock()
 		case "auth_status":
+			if pluginID == "multi-provider" {
+				st := loadMulti(req.InstanceDataDir)
+				send(message{Type: "auth_result", RequestID: req.RequestID, Status: "success", Auth: buildMultiAuthResult(st, "", "")})
+				continue
+			}
 			tokenFile := filepath.Join(req.InstanceDataDir, "auth.json")
 			raw, err := os.ReadFile(tokenFile)
 			if err != nil {
@@ -300,7 +373,8 @@ func main() {
 				send(message{Type: "auth_result", RequestID: req.RequestID, Status: "success", Auth: &authResult{Authenticated: true, AccountLabel: saved["label"], MethodID: "browser"}})
 			}
 		case "auth_start":
-			sid := "sess-" + req.InstanceID
+			sessionSeq++
+			sid := fmt.Sprintf("sess-%s-%d", req.InstanceID, sessionSeq)
 			region, _ := req.InstanceConfig["region"].(string)
 			if region == "" {
 				region = "cn"
@@ -313,6 +387,23 @@ func main() {
 				VerificationURL: "https://example.test/login?sid=" + sid,
 			}})
 		case "auth_poll":
+			if pluginID == "multi-provider" {
+				st := loadMulti(req.InstanceDataDir)
+				idx := len(st.Accounts) + 1
+				acct := authAccount{
+					ID:       fmt.Sprintf("acct-%d", idx),
+					Label:    fmt.Sprintf("User %d", idx),
+					Email:    fmt.Sprintf("user%d@example.com", idx),
+					MethodID: "browser",
+				}
+				st.Accounts = append(st.Accounts, acct)
+				if st.ActiveID == "" {
+					st.ActiveID = acct.ID
+				}
+				saveMulti(req.InstanceDataDir, st)
+				send(message{Type: "auth_result", RequestID: req.RequestID, Status: "success", Auth: buildMultiAuthResult(st, "completed", req.AuthSessionID)})
+				continue
+			}
 			region := sessions[req.AuthSessionID]
 			if region == "" {
 				region = "cn"
@@ -327,7 +418,43 @@ func main() {
 				Authenticated: true,
 				AccountLabel:  label,
 			}})
+		case "auth_select":
+			st := loadMulti(req.InstanceDataDir)
+			found := false
+			for _, a := range st.Accounts {
+				if a.ID == req.AccountID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				send(message{Type: "auth_result", RequestID: req.RequestID, Status: "error", Error: "account not found"})
+				continue
+			}
+			st.ActiveID = req.AccountID
+			saveMulti(req.InstanceDataDir, st)
+			send(message{Type: "auth_result", RequestID: req.RequestID, Status: "success", Auth: buildMultiAuthResult(st, "", "")})
 		case "auth_logout":
+			if pluginID == "multi-provider" {
+				st := loadMulti(req.InstanceDataDir)
+				if req.AccountID == "" {
+					st = multiState{}
+				} else {
+					kept := make([]authAccount, 0, len(st.Accounts))
+					for _, a := range st.Accounts {
+						if a.ID != req.AccountID {
+							kept = append(kept, a)
+						}
+					}
+					st.Accounts = kept
+					if st.ActiveID == req.AccountID {
+						st.ActiveID = ""
+					}
+				}
+				saveMulti(req.InstanceDataDir, st)
+				send(message{Type: "auth_result", RequestID: req.RequestID, Status: "success", Auth: buildMultiAuthResult(st, "", "")})
+				continue
+			}
 			_ = os.Remove(filepath.Join(req.InstanceDataDir, "auth.json"))
 			send(message{Type: "auth_result", RequestID: req.RequestID, Status: "success", Auth: &authResult{Authenticated: false}})
 		case "list_models":

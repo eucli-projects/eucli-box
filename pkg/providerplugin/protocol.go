@@ -29,6 +29,7 @@ const (
 	MessageAuthStart    = "auth_start"
 	MessageAuthPoll     = "auth_poll"
 	MessageAuthStatus   = "auth_status"
+	MessageAuthSelect   = "auth_select"
 	MessageAuthLogout   = "auth_logout"
 	MessageAuthResult   = "auth_result"
 	MessageEvent        = "event"
@@ -48,23 +49,37 @@ type ModelEntry struct {
 	DefaultReasoningEffort string `json:"defaultReasoningEffort,omitempty"`
 }
 
+// AuthAccount 是多账号供应商插件向宿主回报的单个已登录账号摘要（绝不含明文凭据）。
+type AuthAccount struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	Email       string `json:"email,omitempty"`
+	MethodID    string `json:"methodId,omitempty"`
+	Active      bool   `json:"active,omitempty"`
+	ExpiresAt   string `json:"expiresAt,omitempty"`
+	NeedsReauth bool   `json:"needsReauth,omitempty"`
+	Message     string `json:"message,omitempty"`
+}
+
 // AuthResult 是交互认证或状态查询的结构化结果；真实凭据仅由插件保存在实例目录，绝不上报。
 type AuthResult struct {
-	Status          string `json:"status,omitempty"`
-	AuthSessionID   string `json:"authSessionId,omitempty"`
-	MethodID        string `json:"methodId,omitempty"`
-	VerificationURL string `json:"verificationUrl,omitempty"`
-	UserCode        string `json:"userCode,omitempty"`
-	Instructions    string `json:"instructions,omitempty"`
-	Authenticated   bool   `json:"authenticated,omitempty"`
-	AccountLabel    string `json:"accountLabel,omitempty"`
-	ExpiresAt       string `json:"expiresAt,omitempty"`
-	NeedsReauth     bool   `json:"needsReauth,omitempty"`
-	Message         string `json:"message,omitempty"`
+	Status          string        `json:"status,omitempty"`
+	AuthSessionID   string        `json:"authSessionId,omitempty"`
+	MethodID        string        `json:"methodId,omitempty"`
+	VerificationURL string        `json:"verificationUrl,omitempty"`
+	UserCode        string        `json:"userCode,omitempty"`
+	Instructions    string        `json:"instructions,omitempty"`
+	Authenticated   bool          `json:"authenticated,omitempty"`
+	AccountLabel    string        `json:"accountLabel,omitempty"`
+	ExpiresAt       string        `json:"expiresAt,omitempty"`
+	NeedsReauth     bool          `json:"needsReauth,omitempty"`
+	Message         string        `json:"message,omitempty"`
+	ActiveAccountID string        `json:"activeAccountId,omitempty"`
+	Accounts        []AuthAccount `json:"accounts,omitempty"`
 }
 
 // Message 是供应商插件控制通道上的统一消息；未使用字段按类型省略。
-//   - 宿主 -> 插件：hello、ping、stop、cancel、list_models、http_request、auth_start、auth_poll、auth_status、auth_logout
+//   - 宿主 -> 插件：hello、ping、stop、cancel、list_models、http_request、auth_start、auth_poll、auth_status、auth_select、auth_logout
 //   - 插件 -> 宿主：ready、pong、models_result、http_response、http_head、http_chunk、http_end、auth_result、event
 type Message struct {
 	ProtocolVersion int                 `json:"protocolVersion"`
@@ -95,6 +110,7 @@ type Message struct {
 	Models          []ModelEntry        `json:"models,omitempty"`
 	MethodID        string              `json:"methodId,omitempty"`
 	AuthSessionID   string              `json:"authSessionId,omitempty"`
+	AccountID       string              `json:"accountId,omitempty"`
 	AuthInput       map[string]any      `json:"authInput,omitempty"`
 	Auth            *AuthResult         `json:"auth,omitempty"`
 	Event           string              `json:"event,omitempty"`

@@ -24,6 +24,7 @@ func (s *system) registerProviderPluginRoutes() {
 	s.mux.HandleFunc("POST /api/providers/{providerID}/plugin-auth/start", s.authWrap(s.handleStartProviderPluginAuth))
 	s.mux.HandleFunc("POST /api/providers/{providerID}/plugin-auth/poll", s.authWrap(s.handlePollProviderPluginAuth))
 	s.mux.HandleFunc("GET /api/providers/{providerID}/plugin-auth/status", s.authWrap(s.handleProviderPluginAuthStatus))
+	s.mux.HandleFunc("POST /api/providers/{providerID}/plugin-auth/select", s.authWrap(s.handleSelectProviderPluginAuthAccount))
 	s.mux.HandleFunc("POST /api/providers/{providerID}/plugin-auth/logout", s.authWrap(s.handleLogoutProviderPluginAuth))
 }
 
@@ -252,19 +253,40 @@ func (s *system) handleProviderPluginAuthStatus(w http.ResponseWriter, r *http.R
 	writeData(w, http.StatusOK, status)
 }
 
+func (s *system) handleSelectProviderPluginAuthAccount(w http.ResponseWriter, r *http.Request) {
+	provider, err := s.loadPluginProviderInstance(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	req, err := decodeJSON[types.ProviderPluginAuthSelectRequest](r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	status, err := s.providerPlugins.SelectAuthAccount(r.Context(), provider.PluginID, provider.ID, provider.PluginConfig, req)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, status)
+}
+
 func (s *system) handleLogoutProviderPluginAuth(w http.ResponseWriter, r *http.Request) {
 	provider, err := s.loadPluginProviderInstance(r)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	if _, err := decodeJSON[emptyRequestBody](r); err != nil {
+	req, err := decodeJSON[types.ProviderPluginAuthLogoutRequest](r)
+	if err != nil {
 		writeError(w, err)
 		return
 	}
-	if err := s.providerPlugins.LogoutAuth(r.Context(), provider.PluginID, provider.ID, provider.PluginConfig); err != nil {
+	status, err := s.providerPlugins.LogoutAuth(r.Context(), provider.PluginID, provider.ID, provider.PluginConfig, req)
+	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeData(w, http.StatusOK, map[string]any{"authenticated": false})
+	writeData(w, http.StatusOK, status)
 }
