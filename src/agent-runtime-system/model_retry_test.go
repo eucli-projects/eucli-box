@@ -36,3 +36,39 @@ func TestModelRetryDecisionKeepsUpstreamStatusRetry(t *testing.T) {
 		t.Fatalf("取消 decision = %#v, want 不可重试", decision)
 	}
 }
+
+// TestModelRetryDecisionHandlesInStreamTransientErrors 钉住流式传输中途收到服务端偶发错误
+// （即使未携带 HTTP statusCode，但 details.type 为 server_error/overloaded_error/rate_limit_exceeded）
+// 也会被判定为可重试，从而触发运行时回滚半成品并自动重发；而客户端参数类错误保持不可重试。
+func TestModelRetryDecisionHandlesInStreamTransientErrors(t *testing.T) {
+	cases := []struct {
+		name          string
+		errType       string
+		wantRetryable bool
+		wantMessage   string
+	}{
+		{"OpenAI server_error", "server_error", true, modelRetryStatusServiceBusy},
+		{"Anthropic overloaded_error", "overloaded_error", true, modelRetryStatusServiceBusy},
+		{"OpenAI api_error", "api_error", true, modelRetryStatusServiceBusy},
+		{"流内 rate_limit_exceeded", "rate_limit_exceeded", true, modelRetryStatusRateLimited},
+		{"流内 request_timeout", "request_timeout", true, modelRetryStatusServiceBusy},
+		{"客户端参数错误不重试", "invalid_request_error", false, ""},
+		{"上下文超长不重试", "context_length_exceeded", false, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := apperrors.WrapWithDetails("model-provider-system", apperrors.CodeProviderServiceFailed, "stream boom", nil, map[string]any{
+				"type": tc.errType,
+				"body": `{"error":{"type":"` + tc.errType + `"}}`,
+			})
+			wrapped := runtimeProviderFailed("failed to stream model request", upstream)
+			decision := modelRetryDecisionForError(wrapped, 1)
+			if decision.Retryable != tc.wantRetryable {
+				t.Fatalf("Retryable = %v, want %v (decision=%#v)", decision.Retryable, tc.wantRetryable, decision)
+			}
+			if tc.wantRetryable && decision.Message != tc.wantMessage {
+				t.Fatalf("Message = %q, want %q", decision.Message, tc.wantMessage)
+			}
+		})
+	}
+}

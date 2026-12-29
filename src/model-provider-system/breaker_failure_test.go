@@ -208,6 +208,81 @@ func TestMemberBreakerHardCooldownExpires(t *testing.T) {
 	}
 }
 
+// TestProviderStreamFailureMapsSemanticStatusCode 钉住流内错误事件（HTTP 200 SSE 途中报错）
+// 按上游结构化错误类型/错误码映射语义状态码，让自动重试与熔断兜底共用同一套真相源。
+func TestProviderStreamFailureMapsSemanticStatusCode(t *testing.T) {
+	cases := []struct {
+		name             string
+		frame            string
+		errorType        string
+		wantStatus       int
+		wantOK           bool
+		wantAttributable bool
+		wantTier         breakerTier
+	}{
+		{
+			name:             "OpenAI Responses 流内 server_error",
+			frame:            `{"type":"error","sequence_number":3598,"error":{"message":"An error occurred while processing your request.","type":"server_error","code":"server_error"}}`,
+			errorType:        "server_error",
+			wantStatus:       http.StatusInternalServerError,
+			wantOK:           true,
+			wantAttributable: true,
+			wantTier:         breakerTierTransient,
+		},
+		{
+			name:             "Anthropic 流内 overloaded_error",
+			frame:            `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`,
+			errorType:        "overloaded_error",
+			wantStatus:       http.StatusServiceUnavailable,
+			wantOK:           true,
+			wantAttributable: true,
+			wantTier:         breakerTierTransient,
+		},
+		{
+			name:             "流内 rate_limit_exceeded",
+			frame:            `{"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded","message":"limit reached"}}}`,
+			errorType:        "rate_limit_exceeded",
+			wantStatus:       http.StatusTooManyRequests,
+			wantOK:           true,
+			wantAttributable: true,
+			wantTier:         breakerTierRateLimited,
+		},
+		{
+			name:             "流内 timeout",
+			frame:            `{"type":"error","error":{"code":"request_timeout","message":"timed out"}}`,
+			errorType:        "request_timeout",
+			wantStatus:       http.StatusRequestTimeout,
+			wantOK:           true,
+			wantAttributable: true,
+			wantTier:         breakerTierNone,
+		},
+		{
+			name:             "流内客户端参数错误不映射为可重试状态",
+			frame:            `{"type":"error","error":{"type":"invalid_request_error","code":"context_length_exceeded","message":"too long"}}`,
+			errorType:        "context_length_exceeded",
+			wantStatus:       0,
+			wantOK:           false,
+			wantAttributable: false,
+			wantTier:         breakerTierNone,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := providerStreamFailure(sseEvent{Event: "error", Data: tc.frame}, "", tc.errorType)
+			payload := apperrors.BuildErrorPayload(err)
+			gotStatus, gotOK := apperrors.ProviderStatusCode(payload)
+			if gotOK != tc.wantOK || gotStatus != tc.wantStatus {
+				t.Fatalf("ProviderStatusCode = (%d, %v), want (%d, %v)", gotStatus, gotOK, tc.wantStatus, tc.wantOK)
+			}
+			grade := gradeMemberFailure(err)
+			if grade.attributable != tc.wantAttributable || grade.tier != tc.wantTier {
+				t.Fatalf("gradeMemberFailure = %+v, want attributable=%v tier=%v", grade, tc.wantAttributable, tc.wantTier)
+			}
+		})
+	}
+}
+
 // TestMemberBreakerCooldownOnlyExtends 钉住冷却只延长不缩短：
 // 已在硬伤档关了 5 分钟的成员，不该被后来一次偶发失败降格成 30 秒。
 func TestMemberBreakerCooldownOnlyExtends(t *testing.T) {

@@ -88,7 +88,72 @@ func statusCodeFromDetails(details any) (int, bool) {
 	if !ok {
 		return 0, false
 	}
-	return intFromAny(data["statusCode"])
+	if status, ok := intFromAny(data["statusCode"]); ok {
+		return status, true
+	}
+	if rawType, ok := data["type"].(string); ok {
+		if status, ok := SemanticStatusCodeForProviderErrorType(rawType); ok {
+			return status, true
+		}
+	}
+	if decoded, ok := data["json"].(map[string]any); ok {
+		for _, candidate := range streamErrorTypesFromJSON(decoded) {
+			if status, ok := SemanticStatusCodeForProviderErrorType(candidate); ok {
+				return status, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// SemanticStatusCodeForProviderErrorType 将上游流内错误事件（HTTP 200 SSE 途中报错）
+// 的标准错误类型/错误码映射为等价 HTTP 语义状态码，让自动重试与熔断兜底共用同一套真相源。
+// 未识别或明确的客户端请求错误返回 (0, false)，保持快速失败不盲目重试。
+func SemanticStatusCodeForProviderErrorType(raw string) (int, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "server_error", "api_error", "internal_error", "internal_server_error":
+		return 500, true
+	case "bad_gateway":
+		return 502, true
+	case "overloaded_error", "service_unavailable", "server_is_overloaded", "engine_overloaded_error", "capacity_exceeded":
+		return 503, true
+	case "gateway_timeout":
+		return 504, true
+	case "rate_limit_exceeded", "rate_limit_error", "too_many_requests", "subscription_sharing_usage_limit_exceeded":
+		return 429, true
+	case "timeout", "request_timeout":
+		return 408, true
+	case "authentication_error", "invalid_api_key", "unauthorized", "invalid_token":
+		return 401, true
+	case "permission_error", "forbidden":
+		return 403, true
+	default:
+		return 0, false
+	}
+}
+
+func streamErrorTypesFromJSON(decoded map[string]any) []string {
+	var out []string
+	collect := func(obj map[string]any) {
+		if obj == nil {
+			return
+		}
+		if code, ok := obj["code"].(string); ok && strings.TrimSpace(code) != "" {
+			out = append(out, code)
+		}
+		if typ, ok := obj["type"].(string); ok && strings.TrimSpace(typ) != "" {
+			out = append(out, typ)
+		}
+	}
+	if errObj, ok := decoded["error"].(map[string]any); ok {
+		collect(errObj)
+	}
+	if respObj, ok := decoded["response"].(map[string]any); ok {
+		if errObj, ok := respObj["error"].(map[string]any); ok {
+			collect(errObj)
+		}
+	}
+	return out
 }
 
 func retryAfterFromDetails(details any) (time.Duration, bool) {
