@@ -364,8 +364,8 @@ func TestCompleteAnthropicPreservesReasoningSourceWithoutVisibleThinkingText(t *
 	}
 }
 
-func TestCompleteOpenAISendsReasoningWithEncryptedData(t *testing.T) {
-	// OpenAI 历史消息中，加密数据走 reasoning.encrypted_content 结构
+func TestCompleteOpenAIChatSendsReasoningContentWithoutReasoningObject(t *testing.T) {
+	// OpenAI Chat Completions 仅回传明文 reasoning_content，绝不发送 object 形态的 reasoning.encrypted_content
 	storage := newFakeProviderStorage()
 	storage.providers["openai-main"] = testOpenAIProvider()
 	network := &fakeNetwork{response: types.HTTPResponse{StatusCode: 200, Body: []byte(`{"id":"chatcmpl-1","choices":[{"message":{"content":"done"}}]}`)}}
@@ -377,7 +377,7 @@ func TestCompleteOpenAISendsReasoningWithEncryptedData(t *testing.T) {
 			Role:    "assistant",
 			Content: "正式回答",
 			Parts: []types.MessagePart{
-				{Type: "reasoning", Text: "先分析", Source: "op", Signature: "sig1", Data: "encrypted"},
+				{Type: "reasoning", Text: "先分析", Source: types.ReasoningSourceOpenAIChat, Signature: "sig1", Data: "encrypted"},
 			},
 		}},
 	})
@@ -385,13 +385,11 @@ func TestCompleteOpenAISendsReasoningWithEncryptedData(t *testing.T) {
 		t.Fatalf("Complete() error = %v", err)
 	}
 	bodyStr := string(network.lastRequest.Body)
-	// reasoning_content 字段传递文本内容
 	if !strings.Contains(bodyStr, `"reasoning_content":"先分析"`) {
 		t.Fatalf("reasoning_content missing: %s", bodyStr)
 	}
-	// 加密数据走 reasoning.encrypted_content
-	if !strings.Contains(bodyStr, `"reasoning"`) || !strings.Contains(bodyStr, `encrypted_content`) {
-		t.Fatalf("encrypted reasoning data missing: %s", bodyStr)
+	if strings.Contains(bodyStr, `encrypted_content`) || strings.Contains(bodyStr, `"reasoning":`) {
+		t.Fatalf("OpenAI Chat Completions must not send object reasoning field: %s", bodyStr)
 	}
 }
 
@@ -435,7 +433,7 @@ func TestCompleteOpenAIDropsAnthropicSourceReasoning(t *testing.T) {
 }
 
 func TestCompleteAnthropicSendsThinkingBlockWithSignature(t *testing.T) {
-	// Anthropic 历史消息中，thinking 块必须携带 signature 字段
+	// Anthropic 历史消息中，thinking 块必须携带 signature 字段，redacted_thinking 作为独立块携带 data
 	storage := newFakeProviderStorage()
 	storage.providers["anthropic-main"] = testAnthropicProvider()
 	network := &fakeNetwork{response: types.HTTPResponse{StatusCode: 200, Body: []byte(`{"id":"msg-1","content":[{"type":"text","text":"done"}]}`)}}
@@ -447,23 +445,35 @@ func TestCompleteAnthropicSendsThinkingBlockWithSignature(t *testing.T) {
 			Role:    "assistant",
 			Content: "正式回答",
 			Parts: []types.MessagePart{
-				{Type: "reasoning", Text: "先判断", Source: "an", Signature: "EosnCkYICxIM", Data: "encrypted"},
+				{Type: "reasoning", Text: "先判断", Source: types.ReasoningSourceAnthropic, Signature: "EosnCkYICxIM", Data: "encrypted"},
 			},
 		}},
 	})
 	if err != nil {
 		t.Fatalf("Complete() error = %v", err)
 	}
-	bodyStr := string(network.lastRequest.Body)
-	// thinking 块必须在请求中出现
-	if !strings.Contains(bodyStr, `"type":"thinking"`) {
-		t.Fatalf("thinking block missing: %s", bodyStr)
+	var payload map[string]any
+	if err := json.Unmarshal(network.lastRequest.Body, &payload); err != nil {
+		t.Fatalf("unmarshal body: %v", err)
 	}
-	if !strings.Contains(bodyStr, `"signature":"EosnCkYICxIM"`) {
-		t.Fatalf("signature missing from thinking block: %s", bodyStr)
+	blocks := payload["messages"].([]any)[0].(map[string]any)["content"].([]any)
+	var hasRedacted, hasThinking bool
+	for _, raw := range blocks {
+		block := raw.(map[string]any)
+		if block["type"] == "redacted_thinking" && block["data"] == "encrypted" {
+			hasRedacted = true
+		}
+		if block["type"] == "thinking" {
+			if _, hasData := block["data"]; hasData {
+				t.Fatalf("thinking block must not carry data field: %#v", block)
+			}
+			if block["signature"] == "EosnCkYICxIM" && block["thinking"] == "先判断" {
+				hasThinking = true
+			}
+		}
 	}
-	if !strings.Contains(bodyStr, `"data":"encrypted"`) {
-		t.Fatalf("data missing from thinking block: %s", bodyStr)
+	if !hasRedacted || !hasThinking {
+		t.Fatalf("expected separate redacted_thinking and signed thinking blocks, got %s", string(network.lastRequest.Body))
 	}
 }
 
@@ -974,7 +984,7 @@ func TestCompleteAnthropicUsesThinkingBlock(t *testing.T) {
 			Role:    "assistant",
 			Content: "正式回答",
 			Parts: []types.MessagePart{
-				{Type: "reasoning", Text: "先判断范围再给方案", Source: "an"},
+				{Type: "reasoning", Text: "先判断范围再给方案", Source: types.ReasoningSourceAnthropic, Signature: "sig-plan"},
 			},
 		}},
 	})

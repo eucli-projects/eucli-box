@@ -86,7 +86,7 @@ func anthropicMessageFromResponse(model string, response types.ModelResponse) an
 // 只有其一存在时只输出对应块。
 func anthropicReasoningContent(response types.ModelResponse) []any {
 	var blocks []any
-	if response.ReasoningSource == "an" && response.ReasoningData != "" {
+	if response.ReasoningSource == types.ReasoningSourceAnthropic && response.ReasoningData != "" {
 		blocks = append(blocks, anthropicRedactedThinkingBlock{Type: "redacted_thinking", Data: response.ReasoningData})
 	}
 	if response.Reasoning != "" || response.ReasoningSignature != "" {

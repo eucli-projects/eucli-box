@@ -153,7 +153,7 @@ func TestCompleteAnthropicMarksLastAvailableBlockSkippingThinking(t *testing.T) 
 		Messages: []types.PromptMessage{{
 			Role:    "assistant",
 			Content: "answer",
-			Parts:   []types.MessagePart{{Type: "reasoning", Text: "think", Source: "an"}},
+			Parts:   []types.MessagePart{{Type: "reasoning", Text: "think", Source: types.ReasoningSourceAnthropic, Signature: "sig-cache-1"}},
 		}},
 	})
 
@@ -180,7 +180,7 @@ func TestCompleteAnthropicSearchesBackwardPastThinkingOnlyMessage(t *testing.T) 
 	body := runAnthropicComplete(t, types.ModelRequest{
 		Messages: []types.PromptMessage{
 			{Role: "user", Content: "hello"},
-			{Role: "assistant", Content: "", Parts: []types.MessagePart{{Type: "reasoning", Text: "think", Source: "an"}}},
+			{Role: "assistant", Content: "", Parts: []types.MessagePart{{Type: "reasoning", Text: "think", Source: types.ReasoningSourceAnthropic, Signature: "sig-cache-2"}}},
 		},
 	})
 

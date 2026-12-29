@@ -1,12 +1,89 @@
 package modelprovider
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"eucli-box/pkg/types"
 )
+
+const (
+	openAIChatToolCallIDMaxLen      = 40
+	openAIResponsesToolCallIDMaxLen = 64
+	anthropicToolCallIDMaxLen       = 64
+)
+
+// toolCallIDNormalizer 为单次请求的跨协议工具调用标识提供确定性 1:1 规范化：
+// 已经满足目标协议长度与字符集约束的标识原样透传（零扰动、保缓存），
+// 仅对跨协议切线后不合规的标识（如超长或含非法字符）映射为合法且配对一致的新标识。
+type toolCallIDNormalizer struct {
+	maxLen         int
+	strictAlphaNum bool
+	mapped         map[string]string
+	used           map[string]string
+}
+
+func newToolCallIDNormalizer(protocol types.ProviderProtocol) *toolCallIDNormalizer {
+	switch protocol {
+	case types.ProviderProtocolAnthropicLatest, types.ProviderProtocolAnthropicLegacy:
+		return &toolCallIDNormalizer{maxLen: anthropicToolCallIDMaxLen, strictAlphaNum: true, mapped: map[string]string{}, used: map[string]string{}}
+	case types.ProviderProtocolOpenAIResponses:
+		return &toolCallIDNormalizer{maxLen: openAIResponsesToolCallIDMaxLen, mapped: map[string]string{}, used: map[string]string{}}
+	default:
+		return &toolCallIDNormalizer{maxLen: openAIChatToolCallIDMaxLen, mapped: map[string]string{}, used: map[string]string{}}
+	}
+}
+
+func (n *toolCallIDNormalizer) Normalize(raw string) string {
+	id := strings.TrimSpace(raw)
+	if id == "" {
+		return ""
+	}
+	if n == nil {
+		return id
+	}
+	if existing, ok := n.mapped[id]; ok {
+		return existing
+	}
+	if n.isValid(id) {
+		n.mapped[id] = id
+		n.used[id] = id
+		return id
+	}
+	sum := sha256.Sum256([]byte("eucli-box:tool-call-id:" + id))
+	base := "call_" + hex.EncodeToString(sum[:12])
+	candidate := base
+	for suffix := 1; ; suffix++ {
+		if owner, taken := n.used[candidate]; !taken || owner == id {
+			break
+		}
+		candidate = base + "_" + strconv.Itoa(suffix)
+	}
+	n.mapped[id] = candidate
+	n.used[candidate] = id
+	return candidate
+}
+
+func (n *toolCallIDNormalizer) isValid(id string) bool {
+	if len(id) == 0 || (n.maxLen > 0 && len(id) > n.maxLen) {
+		return false
+	}
+	if !n.strictAlphaNum {
+		return true
+	}
+	for i := 0; i < len(id); i++ {
+		ch := id[i]
+		isAlphaNum := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+		if !isAlphaNum && ch != '_' && ch != '-' {
+			return false
+		}
+	}
+	return true
+}
 
 func promptToolParts(message types.PromptMessage) []types.MessagePart {
 	parts := make([]types.MessagePart, 0, len(message.Parts))
