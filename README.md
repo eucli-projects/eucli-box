@@ -34,7 +34,7 @@
 | [eucli-mock-llm](.dev-tools/eucli-mock-llm/README.md) | 剧本化双协议（OpenAI 兼容 + Anthropic Messages）仿真模型上游 | 演练流式回复、推理、工具调用或故障场景时 |
 | [eucli-version](.dev-tools/eucli-version/README.md) | 三段式版本号一致性校验与推进工具 | 升版前核对清单与变更日志一致性时 |
 | [pack-box](.dev-tools/pack-box/README.md) | 本体轻量化原始发布包（ZIP）制作工具 | 本地核对打包产物或排查打包问题时 |
-| [run-actions](.dev-tools/cmd/run-actions/README.md) | 跨平台纯 Go 动作执行器：按 `eucli-run.json` 顺序编排并防循环调用 | 维护组合验证入口或跨平台触发动作时 |
+| [run-actions](.dev-tools/cmd/run-actions/README.md) | 跨平台纯 Go 动作执行器：按 `eucli-run.json` 顺序或有界并行编排并防循环调用 | 维护组合验证入口或跨平台触发动作时 |
 | [ci-route](.dev-tools/cmd/ci-route/README.md) | 重型验证默认云端 CI 路由器（自动接管/触发云端，保留 `*-local` 本机兜底） | 理解或排查 `verify-all` / `verify-instances` 路由行为时 |
 | [common](.dev-tools/common/README.md) | 工具族共享辅助包、零外部依赖 `localinst` 实例底座与 `sandbox`/`toolutil` 通用支撑 | 维护或新增隔离验证与开发工具时 |
 
@@ -80,4 +80,4 @@
 
 - **可选本地发布**：显式要求本地执行时复用 `eucli-projects/fast-window-release-workflows`（`node <fast-window-release-workflows>/bin/fw-release.mjs app --core <release-workflows> ...`）。
 
-<!-- edm-dep: eucli-run.json @ ec088d9fd4de -->
+<!-- edm-dep: eucli-run.json @ 45bebda44752 -->
