@@ -29,7 +29,7 @@ go -C .dev-tools test -count=1 ./...
 本仓库支持三种等价调用方式，均以 `eucli-run.json` 为单一动作事实源：
 
 1. **`eucli-run`（外部工作区调度器 CLI）**：面向多仓工作区的统一入口，在任意工作区目录执行 `eucli-run run eucli-box <action>`；
-2. **`cmd/run-actions`（仓库内跨平台纯 Go 动作执行器）**：零外部脚本依赖，Windows / Linux / macOS 统一直接读取 `eucli-run.json` 顺序编排并透传退出码：
+2. **`cmd/run-actions`（仓库内跨平台纯 Go 动作执行器）**：零外部脚本依赖，Windows / Linux / macOS 统一直接读取 `eucli-run.json` 顺序或有界并行编排并透传退出码：
    `go -C .dev-tools run ./cmd/run-actions --root .. --list` / `verify-static` / `verify-unit` / `verify-fast`；
 3. **直调 `go` 命令（全平台通用）**：Windows / Linux / macOS 均可直接运行 `go test ...` 或 `go -C .dev-tools run ...`。
 
@@ -122,4 +122,4 @@ gh pr create --base main --head feat/your-feature
 
 <!-- edm-dep: go.work @ 428e853a9d84 -->
 <!-- edm-dep: fw-app.json @ 0a5554972203 -->
-<!-- edm-dep: eucli-run.json @ ec088d9fd4de -->
+<!-- edm-dep: eucli-run.json @ 45bebda44752 -->
