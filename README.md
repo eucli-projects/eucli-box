@@ -104,4 +104,4 @@ go -C .dev-tools run ./eucli-mock-llm list       # 查看全部内置模型与�
 
 - **可选本地发布**：显式要求本地执行时复用 `eucli-projects/fast-window-release-workflows`（`node <fast-window-release-workflows>/bin/fw-release.mjs app --core <release-workflows> ...`）。
 
-<!-- edm-dep: eucli-run.json @ 45bebda44752 -->
+<!-- edm-dep: eucli-run.json @ 232a16f1ca2f -->
