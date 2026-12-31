@@ -9,6 +9,20 @@
 - `cmd/run-actions`：跨平台纯 Go 动作执行器，直接读取仓库根 `eucli-run.json` 顺序运行任意原子或组合动作（`go -C .dev-tools run ./cmd/run-actions --root .. --list` / `verify-static` / `verify-fast`）。
 - 与主仓共享的导出 API 为单一事实源，改动 `pkg/*` 时须双模块验证（见 [docs/development.md](../docs/development.md)）。
 
+## 最常用本地联调三连（造数 + 假供应商开箱可聊）
+
+```powershell
+# 1. 一键起「预置造数 + 内置双协议假供应商」预览盒子（角色开箱即可发消息得回复）
+go -C .dev-tools run ./dev-preview -root .. --with-mock-llm
+
+# 2. 单独启动双协议假供应商（OpenAI /openai/v1 + Anthropic /anthropic/v1，发消息带 @mock:reasoning 等触发词）
+go -C .dev-tools run ./eucli-mock-llm serve
+go -C .dev-tools run ./eucli-mock-llm list
+
+# 3. 单独灌入测试数据（可用预设：studio-showcase / dev-rich / minimal / stress / provider-plugins-ready）
+go -C .dev-tools run ./eucli-testdata generate --out "$env:TEMP\eucli-box-demo" --preset studio-showcase --json
+```
+
 ## 已入住工具导航
 
 | 工具 / 专区 | 干嘛的 | 什么时候必读 |

@@ -22,15 +22,18 @@ const (
 
 // ReadyStatus 是服务就绪且鉴权探活通过后输出的扁平单行 JSON 状态对象。
 type ReadyStatus struct {
-	App       string `json:"app"`
-	Branch    string `json:"branch"`
-	Instance  string `json:"instance"`
-	PID       int    `json:"pid"`
-	DataDir   string `json:"dataDir"`
-	URL       string `json:"url"`
-	Port      int    `json:"port"`
-	AccessKey string `json:"accessKey"`
-	Preset    string `json:"preset"`
+	App                  string `json:"app"`
+	Branch               string `json:"branch"`
+	Instance             string `json:"instance"`
+	PID                  int    `json:"pid"`
+	DataDir              string `json:"dataDir"`
+	URL                  string `json:"url"`
+	Port                 int    `json:"port"`
+	AccessKey            string `json:"accessKey"`
+	Preset               string `json:"preset"`
+	MockLLMURL           string `json:"mockLlmUrl,omitempty"`
+	MockOpenAIBaseURL    string `json:"mockOpenaiBaseUrl,omitempty"`
+	MockAnthropicBaseURL string `json:"mockAnthropicBaseUrl,omitempty"`
 }
 
 // MarshalStatusCompact 将就绪状态编码为不含换行与 HTML 转义的单行紧凑 JSON。

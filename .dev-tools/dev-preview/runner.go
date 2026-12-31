@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"devtools/common/localinst"
+	mockserver "devtools/eucli-mock-llm/server"
 	"devtools/eucli-testdata/engine"
 	_ "devtools/eucli-testdata/presets"
 	_ "devtools/eucli-testdata/topics/all"
@@ -78,6 +79,33 @@ func runPreview(ctx context.Context, opts Options, stdin io.Reader, stdout io.Wr
 		return err
 	}
 
+	var mockSrv *mockserver.RunningServer
+	if opts.WithMockLLM {
+		mockSrv, err = startEmbeddedMockLLM(opts.MockLLMPort)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			stopCtx, cancel := context.WithTimeout(context.Background(), shutdownGracePeriod)
+			defer cancel()
+			if closeErr := mockSrv.Close(stopCtx); closeErr != nil {
+				_, _ = fmt.Fprintf(stderr, "[dev-preview] stop embedded mock-llm warning: %v\n", closeErr)
+			}
+		}()
+		rewired, err := rewireAPIProvidersToMockLLM(ctx, workspace.Data, mockSrv.OpenAIBaseURL, mockSrv.AnthropicBaseURL)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(
+			stderr,
+			"[dev-preview] embedded eucli-mock-llm ready at %s (openai=%s, anthropic=%s, rewired %d API providers; triggers: @mock:basic, @mock:reasoning, @mock:tool-single, @mock:rich-markdown)\n",
+			mockSrv.BaseURL,
+			mockSrv.OpenAIBaseURL,
+			mockSrv.AnthropicBaseURL,
+			rewired,
+		)
+	}
+
 	_, _ = fmt.Fprintf(stderr, "[dev-preview] launching eucli-box (instance=%s, port=%d, preset=%s)\n", instance, port, opts.Preset)
 	proc, err := startBox(ctx, boxStartConfig{
 		BoxExe:   boxExe,
@@ -113,6 +141,11 @@ func runPreview(ctx context.Context, opts Options, stdin io.Reader, stdout io.Wr
 		Port:      proc.Port(),
 		AccessKey: accessKey,
 		Preset:    opts.Preset,
+	}
+	if mockSrv != nil {
+		status.MockLLMURL = mockSrv.BaseURL
+		status.MockOpenAIBaseURL = mockSrv.OpenAIBaseURL
+		status.MockAnthropicBaseURL = mockSrv.AnthropicBaseURL
 	}
 	if opts.ReadyFile != "" {
 		if err := WriteReadyFileAtomic(opts.ReadyFile, status); err != nil {
