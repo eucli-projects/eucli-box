@@ -258,9 +258,10 @@ func (s *system) runPluginOperationAsync(ctx context.Context, pluginID string, a
 	identity := types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindProviderPlugin, ID: pluginID}
 
 	s.sweepStalePluginWorkDirs(pluginID)
-	workDir := filepath.Join(s.pluginProgramRoot(pluginID), "work", operationID)
+	relWorkDir := release.RelativeOperationWorkDirectory(operationID)
+	workDir := filepath.Join(s.pluginProgramRoot(pluginID), filepath.FromSlash(relWorkDir))
 	defer func() { _ = os.RemoveAll(workDir) }()
-	record, err := release.NewOperationRecord(operationID, identity, action, targetVersion, workDir)
+	record, err := release.NewOperationRecord(operationID, identity, action, targetVersion, relWorkDir)
 	if err != nil {
 		return
 	}
@@ -312,7 +313,11 @@ func (s *system) runPluginOperationAsync(ctx context.Context, pluginID string, a
 }
 
 func (s *system) advancePluginOperation(ctx context.Context, pluginID string, identity types.ReleaseArtifactIdentity, record release.OperationRecord, setPhase func(string), currentVersion string, validated release.ValidatedPackage) {
-	workDir := record.WorkDirectory
+	workDir, err := release.ResolveOperationWorkDirectory(s.pluginProgramRoot(pluginID), record)
+	if err != nil {
+		s.finishOperation(pluginID, record, types.ArtifactPhasePrepare, types.ArtifactErrorPathInvalid, err.Error())
+		return
+	}
 
 	setPhase(types.ArtifactPhasePrepare)
 	store, err := s.pluginProgramStore(pluginID)
@@ -542,7 +547,7 @@ func (s *system) recoverPendingOperation(ctx context.Context, pluginID string) e
 		return err
 	}
 	if release.OperationPhaseIsPreSwitch(record.Phase) {
-		_ = os.RemoveAll(record.WorkDirectory)
+		s.removeOperationWorkDir(pluginID, record)
 		_ = os.Remove(operationFile)
 		return nil
 	}
@@ -568,11 +573,17 @@ func (s *system) recoverPendingOperation(ctx context.Context, pluginID string) e
 				return pluginReadFailed("恢复上一版失败", restoreErr)
 			}
 		}
-		_ = os.RemoveAll(record.WorkDirectory)
+		s.removeOperationWorkDir(pluginID, record)
 		_ = os.Remove(operationFile)
 		return nil
 	}
 	return nil
+}
+
+func (s *system) removeOperationWorkDir(pluginID string, record release.OperationRecord) {
+	if workDir, err := release.ResolveOperationWorkDirectory(s.pluginProgramRoot(pluginID), record); err == nil {
+		_ = os.RemoveAll(workDir)
+	}
 }
 
 func (s *system) buildInstallState(ctx context.Context, pluginID string) (types.ArtifactInstallState, error) {

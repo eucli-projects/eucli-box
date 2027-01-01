@@ -179,6 +179,8 @@ func run(opts cliOptions) (runErr error) {
 			}
 		}
 	}()
+	migrateManagedProgramRecords(layout)
+
 	storageSystem, err := datastorage.NewSystem(datastorage.Config{RootDir: layout.dataDir, ToolBodiesRoot: layout.toolBodiesRoot})
 	if err != nil {
 		return fmt.Errorf("start data storage system: %w", err)

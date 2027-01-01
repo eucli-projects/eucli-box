@@ -92,9 +92,10 @@ func (s *system) runToolImportAsync(ctx context.Context, toolID string, operatio
 	identity := types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: toolID}
 
 	s.sweepStaleToolWorkDirs(toolID)
-	workDir := filepath.Join(s.toolProgramRoot(toolID), "work", operationID)
+	relWorkDir := release.RelativeOperationWorkDirectory(operationID)
+	workDir := filepath.Join(s.toolProgramRoot(toolID), filepath.FromSlash(relWorkDir))
 	defer func() { _ = os.RemoveAll(workDir) }()
-	record, err := release.NewOperationRecord(operationID, identity, release.OperationActionInstall, validated.Version, workDir)
+	record, err := release.NewOperationRecord(operationID, identity, release.OperationActionInstall, validated.Version, relWorkDir)
 	if err != nil {
 		return
 	}

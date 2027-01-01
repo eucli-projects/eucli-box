@@ -252,3 +252,41 @@ func TestManagedToolIndexStaysInDataArea(t *testing.T) {
 		t.Fatalf("index.json missing in data area: %v", err)
 	}
 }
+
+func TestManagedToolSurvivesProgramRootRelocation(t *testing.T) {
+	system, programRoot := newManagedTestSystem(t)
+	installManagedTool(t, programRoot, "demo", "0.1.0")
+
+	// 整体搬移程序根目录到新外层层级并改名，原目录不复存在。
+	movedProgramRoot := filepath.Join(t.TempDir(), "moved", "renamed-programs", "ai-tools")
+	if err := os.MkdirAll(filepath.Dir(movedProgramRoot), 0o755); err != nil {
+		t.Fatalf("mkdir moved parent: %v", err)
+	}
+	if err := os.Rename(programRoot, movedProgramRoot); err != nil {
+		t.Fatalf("rename programRoot: %v", err)
+	}
+
+	reloadedStorage, err := NewSystem(Config{RootDir: system.paths.root, ToolBodiesRoot: movedProgramRoot})
+	if err != nil {
+		t.Fatalf("NewSystem(moved) error = %v", err)
+	}
+	if err := reloadedStorage.Initialize(context.Background()); err != nil {
+		t.Fatalf("Initialize(moved) error = %v", err)
+	}
+
+	tools, err := reloadedStorage.ListTools(context.Background())
+	if err != nil {
+		t.Fatalf("ListTools(moved) error = %v", err)
+	}
+	if len(tools) != 1 || tools[0].ID != "demo" || tools[0].Version != "0.1.0" || tools[0].Status != "" {
+		t.Fatalf("tools after move = %#v", tools)
+	}
+	tool, err := reloadedStorage.LoadTool(context.Background(), "demo")
+	if err != nil {
+		t.Fatalf("LoadTool(moved) error = %v", err)
+	}
+	wantBody := filepath.Join(movedProgramRoot, "demo", "versions", "0.1.0")
+	if filepath.Clean(tool.BodyDirectory) != filepath.Clean(wantBody) {
+		t.Fatalf("tool.BodyDirectory = %q, want %q", tool.BodyDirectory, wantBody)
+	}
+}
