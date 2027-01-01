@@ -6,10 +6,34 @@
 - **内核唯一事实源**：承担真实运行、工具与插件生命周期、权限及状态裁决；不感知外部视窗应用（如 `eucli-studio`）的存在，也不代管任何外围界面数据。
 - **子单元彻底自包含**：`tools/` 下的全部 AI 工具与 `system-plugins/` 下的全部系统插件均为独立发布、独立演进的单元，彼此之间以及与主内核之间**零共享代码底座**。
 
-## 场景速查（先用现成工具，不另起炉灶）
+## 本地开发联调速查（一键可聊 + 造数 + 假供应商）
 
-- **本地看效果 / 供视窗联调**：用 [dev-preview](.dev-tools/dev-preview/README.md) 一键拉起零污染隔离实例，或用 [dev-box](.dev-tools/dev-box/README.md) 按分支配置启动普通开发盒子。
-- **造测试数据 / 挂仿真模型**：优先用 [eucli-testdata](.dev-tools/eucli-testdata/README.md) 与 [eucli-mock-llm](.dev-tools/eucli-mock-llm/README.md)，缺场景往生成器里补，不临时手拼散装数据。
+> 不必手拼数据，也不必接真实付费模型：用下面三条命令即可一键拉起「**预置角色/工作区/历史会话 + 内置双协议假供应商**」，所有角色开箱即可发消息并获得流式、思维链、工具调用与故障演练回复。
+
+```powershell
+# 1. 【推荐】一键拉起「造数（studio-showcase）+ 内置假供应商」可聊天联调实例
+#    所有预置 API 供应商自动改写指向内置假供应商，stdout 输出 url / accessKey / mockLlmUrl
+go -C .dev-tools run ./dev-preview -root .. --with-mock-llm
+# 等价动作入口：eucli-run run eucli-box dev-preview-mock
+
+# 2. 单独造数（预设：studio-showcase / dev-rich / minimal / stress / provider-plugins-ready）
+go -C .dev-tools run ./eucli-testdata list
+go -C .dev-tools run ./eucli-testdata generate --out "$env:TEMP\eucli-box-demo" --preset studio-showcase --json
+
+# 3. 单独启动双协议假供应商（OpenAI: /openai/v1，Anthropic: /anthropic/v1，内置 18 套剧本）
+go -C .dev-tools run ./eucli-mock-llm serve      # 等价动作：eucli-run run eucli-box mock-llm-serve
+go -C .dev-tools run ./eucli-mock-llm list       # 查看全部内置模型与触发词
+```
+
+**常用假供应商对话触发词**（发消息时包含即可，不带触发词默认回显输入）：
+
+| 触发词 | 效果 | 触发词 | 效果 |
+| --- | --- | --- | --- |
+| `@mock:basic` | 基础单轮流式回显 | `@mock:reasoning` | 先输出可见思维链，再输出正文 |
+| `@mock:rich-markdown` | 表格、代码块、公式与 Mermaid | `@mock:tool-single` / `@mock:tool-parallel` | 单次 / 并行工具调用回合 |
+| `@mock:stream-slow` | 慢速打字机流式观察 | `@mock:error-429` / `@mock:stream-drop-mid` | 限流与中途断流故障演练 |
+
+- **更多参数与联调方式**：详见 [dev-preview](.dev-tools/dev-preview/README.md)（零污染预览）、[eucli-testdata](.dev-tools/eucli-testdata/README.md)（造数预设与叠层）、[eucli-mock-llm](.dev-tools/eucli-mock-llm/README.md)（18 套剧本与自定义热重载）及 [dev-box](.dev-tools/dev-box/README.md)（固定分支端口普通开发盒子）。
 - **改动验收**：统一走 `eucli-run.json` 动作（轻检跑本机 `verify-static` / `verify-unit` / `verify-fast`，经 [run-actions](.dev-tools/cmd/run-actions/README.md) 跨平台编排；重型真机 `verify-instances` / `verify-all` 默认经 [ci-route](.dev-tools/cmd/ci-route/README.md) 走云端 CI）。
 
 ## 完整总目录
@@ -80,4 +104,4 @@
 
 - **可选本地发布**：显式要求本地执行时复用 `eucli-projects/fast-window-release-workflows`（`node <fast-window-release-workflows>/bin/fw-release.mjs app --core <release-workflows> ...`）。
 
-<!-- edm-dep: eucli-run.json @ 45bebda44752 -->
+<!-- edm-dep: eucli-run.json @ 232a16f1ca2f -->

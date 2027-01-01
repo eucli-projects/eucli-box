@@ -46,11 +46,21 @@ go -C .dev-tools test -count=1 ./...
 ### Windows（PowerShell / CMD）
 
 ```powershell
+# 【推荐联调】一键拉起「造数 + 内置双协议假供应商」零污染预览实例（所有角色开箱即可发消息得回复）
+go -C .dev-tools run ./dev-preview -root .. --with-mock-llm
+
+# 仅拉起零污染独立预览实例（不内置假供应商，详见 .dev-tools/dev-preview/README.md）
+go -C .dev-tools run ./dev-preview -root ..
+
+# 单独启动双协议假供应商（OpenAI / Anthropic，内置 18 套剧本，支持 @mock:* 触发词）
+go -C .dev-tools run ./eucli-mock-llm serve
+go -C .dev-tools run ./eucli-mock-llm list
+
+# 单独向隔离目录灌入测试数据（预设：studio-showcase / dev-rich / minimal / stress / provider-plugins-ready）
+go -C .dev-tools run ./eucli-testdata generate --out "$env:TEMP\eucli-box-demo" --preset studio-showcase --json
+
 # 启动开发盒子（编译并按 launch/launch.local.json 启动普通模式服务）
 .dev-tools\dev-box\run-dev-box.cmd
-
-# 启动零污染独立预览实例（自动编译、按预设灌入测试数据并输出就绪 JSON，详见 .dev-tools/dev-preview/README.md）
-go -C .dev-tools run ./dev-preview -root ..
 
 # 校验版本号一致性
 go -C .dev-tools run ./eucli-version -root .. -target eucli-box
@@ -58,6 +68,8 @@ go -C .dev-tools run ./eucli-version -root .. -target eucli-box
 # 制作 eucli-box 本体原始发布包（ZIP）
 go -C .dev-tools run ./pack-box -root ..
 ```
+
+> **造数与假供应商联动说明**：单独运行 `eucli-testdata` 生成的目录中，演示供应商默认使用占位 URL（`https://api.openai.example/v1` 等），不经过修改无法真实对话。若要让客户端直接发消息并验证流式回复、思维链、工具调用或故障恢复，请直接运行 `dev-preview --with-mock-llm`（或动作 `dev-preview-mock`）——它会自动启动内置 `eucli-mock-llm` 并按协议改写全部 API 供应商地址，在消息里输入 `@mock:basic`、`@mock:reasoning`、`@mock:tool-single`、`@mock:rich-markdown`、`@mock:stream-slow`、`@mock:error-429` 即可精准触发对应剧本（未带触发词时默认回显输入）。完整触发词与自定义场景见 [.dev-tools/eucli-mock-llm/README.md](../.dev-tools/eucli-mock-llm/README.md)。
 
 ### Linux / macOS / 全平台通用
 
@@ -122,4 +134,4 @@ gh pr create --base main --head feat/your-feature
 
 <!-- edm-dep: go.work @ 428e853a9d84 -->
 <!-- edm-dep: fw-app.json @ 0a5554972203 -->
-<!-- edm-dep: eucli-run.json @ 45bebda44752 -->
+<!-- edm-dep: eucli-run.json @ 232a16f1ca2f -->

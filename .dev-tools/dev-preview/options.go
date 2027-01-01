@@ -30,6 +30,8 @@ type Options struct {
 	Exe            string
 	ReadyFile      string
 	StopOnStdinEOF bool
+	WithMockLLM    bool
+	MockLLMPort    int
 }
 
 // ParseOptions 解析并校验命令行参数；支持单横杠与双横杠标志。
@@ -51,6 +53,8 @@ func ParseOptions(args []string) (Options, error) {
 	flags.StringVar(&opts.Exe, "exe", "", "已编译的 eucli-box 可执行文件路径")
 	flags.StringVar(&opts.ReadyFile, "ready-file", "", "原子写入就绪状态 JSON 的文件路径")
 	flags.BoolVar(&opts.StopOnStdinEOF, "stop-on-stdin-eof", false, "监听 stdin 的 EOF 或 stop 行触发优雅停机")
+	flags.BoolVar(&opts.WithMockLLM, "with-mock-llm", false, "同时拉起内置双协议假供应商（eucli-mock-llm），自动改写预置 API 供应商地址使角色开箱可回复")
+	flags.IntVar(&opts.MockLLMPort, "mock-llm-port", 0, "内置假供应商监听端口（0 表示自动分配空闲端口，或 1024-65535；须配合 --with-mock-llm）")
 
 	if err := flags.Parse(args); err != nil {
 		return Options{}, err
@@ -75,6 +79,12 @@ func validateOptions(opts *Options) error {
 	}
 	if opts.Port != 0 && (opts.Port < minExplicitPort || opts.Port > maxExplicitPort) {
 		return fmt.Errorf("--port %d 无效：必须为 0 或 %d-%d 之间的整数", opts.Port, minExplicitPort, maxExplicitPort)
+	}
+	if opts.MockLLMPort != 0 && !opts.WithMockLLM {
+		return errors.New("指定 --mock-llm-port 时必须同时开启 --with-mock-llm")
+	}
+	if opts.MockLLMPort != 0 && (opts.MockLLMPort < minExplicitPort || opts.MockLLMPort > maxExplicitPort) {
+		return fmt.Errorf("--mock-llm-port %d 无效：必须为 0 或 %d-%d 之间的整数", opts.MockLLMPort, minExplicitPort, maxExplicitPort)
 	}
 	opts.Instance = strings.TrimSpace(opts.Instance)
 	if opts.Instance != "" {
@@ -197,5 +207,11 @@ func printUsage(output io.Writer) {
   --exe <absPath>          已编译的 eucli-box 可执行文件路径
   --ready-file <absPath>   原子写入就绪状态 JSON 的路径
   --stop-on-stdin-eof      监听 stdin 的 EOF 或 "stop" 行触发优雅停机
+  --with-mock-llm          同时启动内置双协议假供应商（eucli-mock-llm），并把 API 供应商自动指向该上游，开箱即可发消息得回复
+  --mock-llm-port <port>   内置假供应商监听端口（0 自动分配或 1024-65535；须配合 --with-mock-llm）
+
+常用示例：
+  dev-preview --with-mock-llm                              # 一键拉起预置数据 + 假供应商（所有角色直接可聊）
+  dev-preview --with-mock-llm --preset dev-rich            # 指定预设 + 假供应商
 `, strings.Join(supportedPreviewPresets(), " | "), DefaultPreset)
 }

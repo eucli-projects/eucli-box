@@ -116,7 +116,9 @@ func (summary *generationSummary) add(other generationSummary) {
 }
 
 func populateSession(ctx context.Context, bc *engine.BatchContext, session types.Session, sessionIndex int, scale int) (int, int, error) {
-	start := bc.BaseTime.Add(time.Duration(sessionIndex) * 4 * time.Hour)
+	dayOffset := (sessionIndex*17 + bc.RNG.IntN(13)) % 356
+	hourOfDay := 8 + bc.RNG.IntN(14)
+	start := bc.BaseTime.Add(time.Duration(dayOffset)*24*time.Hour + time.Duration(hourOfDay)*time.Hour)
 	messages, branches := buildSessionMessages(bc, sessionIndex, scale, start)
 	session.Messages = messages
 	session.Status = string(types.RunStatusCompleted)

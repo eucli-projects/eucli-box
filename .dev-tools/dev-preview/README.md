@@ -7,17 +7,21 @@
 ## 运行方式
 
 ```bash
-# 零参数一键启动（默认使用 studio-showcase 预设与动态空闲端口）
+# 【推荐：开箱可聊天】一键启动 studio-showcase 预置数据 + 内置双协议假供应商（自动改写 API 供应商地址）
+go -C .dev-tools run ./dev-preview -root .. --with-mock-llm
+
+# 零参数一键启动（默认使用 studio-showcase 预设与动态空闲端口，不启动假供应商）
 go -C .dev-tools run ./dev-preview -root ..
 
-# 使用双模供应商与插件就绪预设启动
-go -C .dev-tools run ./dev-preview -root .. --preset provider-plugins-ready
+# 使用双模供应商与插件就绪预设 + 假供应商（仅改写 API 供应商，插件供应商保持原样）
+go -C .dev-tools run ./dev-preview -root .. --preset provider-plugins-ready --with-mock-llm
 
 # 复用既有预置数据目录（--preset none 跳过灌数，且显式 --data-dir 退出永不删除）
 go -C .dev-tools run ./dev-preview -root .. --preset none --data-dir /tmp/my-preview-root
 
 # 或通过仓根动作清单直接触发
-eucli-run run eucli-box dev-preview
+eucli-run run eucli-box dev-preview-mock   # 带内置假供应商（推荐交互联调）
+eucli-run run eucli-box dev-preview        # 纯预览实例
 ```
 
 > **工作目录提示**：`go -C .dev-tools` 会先将工作目录切换至 `.dev-tools/`，因此仓库根须传 `-root ..`；凡涉及文件或目录的路径参数（`--data-dir`、`--exe`、`--ready-file`）请传入**绝对路径**，避免相对路径落入 `.dev-tools/` 内部。
@@ -36,6 +40,19 @@ eucli-run run eucli-box dev-preview
 | `--exe <absPath>` | 已编译的 `eucli-box` 可执行文件路径 | 空 |
 | `--ready-file <absPath>` | 原子写入就绪状态 JSON 的文件路径 | 空 |
 | `--stop-on-stdin-eof` | 监听 stdin EOF 或 `stop` 行触发优雅停机 | `false` |
+| `--with-mock-llm` | 同时启动内置双协议假供应商（`eucli-mock-llm`），自动将隔离目录内的 API 供应商改写指向该上游，使预置角色开箱即可发消息并获得真实回复 | `false` |
+| `--mock-llm-port <0\|1024-65535>` | 内置假供应商监听端口（`0` 自动分配空闲端口；显式指定时须开启 `--with-mock-llm`） | `0` |
+
+## 内置假供应商联动（`--with-mock-llm`）
+
+开启 `--with-mock-llm` 后，`dev-preview` 会在拉起 `eucli-box` 前先在本地回环地址启动内置 [eucli-mock-llm](../eucli-mock-llm/README.md)（含全部内置模型与 18 套剧本），并通过真实存储层自动改写隔离目录内的全部 API 供应商 `baseUrl`：
+
+- `anthropic_latest` / `anthropic_legacy` 协议供应商改写为 `http://127.0.0.1:<mockPort>/anthropic/v1`；
+- `openai` / `openai_responses` 协议供应商改写为 `http://127.0.0.1:<mockPort>/openai/v1`；
+- 插件模式（`provider_plugin`）供应商保持原样不被改动；
+- 就绪 JSON 会额外附带 `mockLlmUrl`、`mockOpenaiBaseUrl`、`mockAnthropicBaseUrl` 三个字段，退出时与 `eucli-box` 一并优雅关闭。
+
+连接客户端后向任意预置角色发消息即可立即收到流式回复，输入触发词可切换剧本（不带触发词默认回显）：`@mock:basic`、`@mock:reasoning`、`@mock:rich-markdown`、`@mock:tool-single`、`@mock:tool-parallel`、`@mock:stream-slow`、`@mock:error-429`、`@mock:stream-drop-mid`（完整列表见 `GET <mockLlmUrl>/_mock/scenarios`）。
 
 ## 可用预设与 `--preset none` 行为
 
@@ -49,9 +66,9 @@ eucli-run run eucli-box dev-preview
 
 ## 就绪状态与生命周期
 
-- 服务启动并通过鉴权探活后，标准输出打印一行扁平 JSON（包含 `app`、`branch`、`instance`、`pid`、`dataDir`、`url`、`port`、`accessKey`、`preset`），可直接交由 `eucli-studio` 预览器或联调脚本消费；
+- 服务启动并通过鉴权探活后，标准输出打印一行扁平 JSON（基础字段包含 `app`、`branch`、`instance`、`pid`、`dataDir`、`url`、`port`、`accessKey`、`preset`；开启 `--with-mock-llm` 时额外包含 `mockLlmUrl`、`mockOpenaiBaseUrl`、`mockAnthropicBaseUrl`），可直接交由 `eucli-studio` 预览器或联调脚本消费；
 - 收到 `SIGINT` / `SIGTERM`（或 `--stop-on-stdin-eof` 触发）时优雅停机，并仅在自动创建临时目录且未指定 `--keep-data` 时清理临时数据；
 - 退出码：`0` 正常结束，`1` 运行失败，`2` 参数错误。
 
-<!-- edm-dep: .dev-tools/dev-preview/options.go @ 7e12fc030cdd -->
-<!-- edm-dep: .dev-tools/dev-preview/status.go @ 7e12fc030cdd -->
+<!-- edm-dep: .dev-tools/dev-preview/options.go @ 232a16f1ca2f -->
+<!-- edm-dep: .dev-tools/dev-preview/status.go @ 232a16f1ca2f -->
