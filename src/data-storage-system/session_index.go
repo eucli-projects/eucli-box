@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"eucli-box/pkg/types"
 )
@@ -17,7 +19,8 @@ const (
 	// 旧索引（缺字段）一律判为无效并按数据目录重建，开发阶段不做迁移。
 	// v4：摘要新增 contextTokens（会话已使用的上下文规模）。
 	// v5：摘要新增 needsRecovery（会话是否带有待启动自愈的未决运行态）。
-	sessionIndexSchemaVersion = 5
+	// v6：摘要新增 messageHourCounts（按 UTC 小时桶聚合的消息条数投影，供活跃热力图 O(1) 汇总）。
+	sessionIndexSchemaVersion = 6
 	// sessionIndexSort 是索引与列表共用的排序契约：
 	// lastActive 降序，同刻按 id 升序，保证结果与目录枚举顺序无关。
 	sessionIndexSort = "lastActiveDescIdAsc"
@@ -61,6 +64,10 @@ func (s *system) scopeIndexValid(document sessionIndexDocument, scope sessionSco
 // sessionSummaryFromStored 是纯函数：只依赖已落盘的会话事实，
 // 不再用 time.Now 补时间戳，因此同一份数据永远投影出同一份摘要。
 func sessionSummaryFromStored(session types.Session, scope sessionScope) types.SessionSummary {
+	fallbackTime := session.UpdatedAt
+	if fallbackTime.IsZero() {
+		fallbackTime = session.CreatedAt
+	}
 	return types.SessionSummary{
 		ID:                 session.ID,
 		RoleID:             session.RoleID,
@@ -73,10 +80,40 @@ func sessionSummaryFromStored(session types.Session, scope sessionScope) types.S
 		UpdatedAt:          session.UpdatedAt,
 		LastActive:         session.LastActive,
 		MessageCount:       len(session.Messages),
+		MessageHourCounts:  sessionMessageHourCounts(session.Messages, fallbackTime),
 		ContextTokens:      sessionContextTokens(session.Messages),
 		NeedsRecovery:      types.SessionNeedsStartupRecovery(session),
 		Source:             scope.fingerprint(),
 	}
+}
+
+func sessionMessageHourCounts(messages []types.Message, fallbackTime time.Time) map[string]int {
+	if len(messages) == 0 {
+		return nil
+	}
+	counts := make(map[string]int, 4)
+	for _, msg := range messages {
+		ts := msg.CreatedAt
+		if ts.IsZero() {
+			ts = msg.UpdatedAt
+		}
+		if ts.IsZero() {
+			ts = fallbackTime
+		}
+		if ts.IsZero() {
+			continue
+		}
+		sec := ts.UTC().Unix()
+		hour := sec / 3600
+		if sec < 0 && sec%3600 != 0 {
+			hour--
+		}
+		counts[strconv.FormatInt(hour, 10)]++
+	}
+	if len(counts) == 0 {
+		return nil
+	}
+	return counts
 }
 
 func sortSessionSummaries(summaries []types.SessionSummary) []types.SessionSummary {

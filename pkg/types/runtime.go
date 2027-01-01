@@ -346,6 +346,9 @@ type SessionSummary struct {
 	UpdatedAt          time.Time `json:"updatedAt"`
 	LastActive         time.Time `json:"lastActive"`
 	MessageCount       int       `json:"messageCount"`
+	// MessageHourCounts 是会话消息按 UTC 整点小时桶（unixSeconds / 3600）聚合的纯投影，
+	// 供客户端无需扫描各会话 data.json 即可 O(1) 精确折算为本地自然日消息热力图。
+	MessageHourCounts map[string]int `json:"messageHourCounts,omitempty"`
 	// ContextTokens 是该会话已使用的上下文规模：取最后一条带真值的消息，与消息上的
 	// contextTokens 同一口径。0 表示上游从未给过用量，不推算、不估算。
 	ContextTokens int `json:"contextTokens"`

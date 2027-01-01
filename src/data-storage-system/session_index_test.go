@@ -358,3 +358,70 @@ func TestConcurrentSessionSavesAcrossScopesStayIsolated(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionIndexProjectsMessageHourCountsAndRebuildsLegacySchema(t *testing.T) {
+	system := newTestSystem(t)
+	ctx := context.Background()
+	day1 := time.Date(2026, 10, 14, 15, 20, 0, 0, time.UTC)
+	day2 := time.Date(2026, 10, 15, 16, 45, 0, 0, time.UTC)
+	hourKey1 := fmt.Sprintf("%d", day1.Unix()/3600)
+	hourKey2 := fmt.Sprintf("%d", day2.Unix()/3600)
+
+	session := types.Session{
+		ID:         "session-multiday",
+		RoleID:     "developer",
+		Title:      "跨天会话",
+		CreatedAt:  day1,
+		UpdatedAt:  day2,
+		LastActive: day2,
+		Messages: []types.Message{
+			{ID: "m1", Type: "user", Content: "第一天提问", CreatedAt: day1, UpdatedAt: day1},
+			{ID: "m2", Type: "assistant", Content: "第一天回复", CreatedAt: day1.Add(2 * time.Minute), UpdatedAt: day1.Add(2 * time.Minute)},
+			{ID: "m3", Type: "user", Content: "第二天追问", CreatedAt: day2, UpdatedAt: day2},
+			{ID: "m4", Type: "assistant", Content: "第二天回复A", CreatedAt: day2.Add(time.Minute), UpdatedAt: day2.Add(time.Minute)},
+			{ID: "m5", Type: "assistant", Content: "第二天回复B", CreatedAt: day2.Add(3 * time.Minute), UpdatedAt: day2.Add(3 * time.Minute)},
+		},
+	}
+	if err := system.SaveSession(ctx, session); err != nil {
+		t.Fatalf("SaveSession() error = %v", err)
+	}
+
+	wantHours := map[string]int{
+		hourKey1: 2,
+		hourKey2: 3,
+	}
+	summaries, err := system.ListSessions(ctx, "developer")
+	if err != nil {
+		t.Fatalf("ListSessions() error = %v", err)
+	}
+	if len(summaries) != 1 || summaries[0].MessageCount != 5 {
+		t.Fatalf("summaries = %#v", summaries)
+	}
+	if !reflect.DeepEqual(summaries[0].MessageHourCounts, wantHours) {
+		t.Fatalf("MessageHourCounts = %#v, want %#v", summaries[0].MessageHourCounts, wantHours)
+	}
+
+	// 模拟旧版 v5 索引（缺少 MessageHourCounts）：首次读取时必须自动按 data.json 重建为最新结构版本
+	scope := roleSessionScope("developer")
+	document := readSessionIndexDocument(t, system, scope)
+	document.SchemaVersion = 5
+	document.Sessions[0].MessageHourCounts = nil
+	indexFile, err := system.sessionIndexFile(scope)
+	if err != nil {
+		t.Fatalf("sessionIndexFile() error = %v", err)
+	}
+	if err := writeJSON(ctx, indexFile, document); err != nil {
+		t.Fatalf("write legacy v5 index error = %v", err)
+	}
+
+	rebuilt, err := system.ListSessions(ctx, "developer")
+	if err != nil {
+		t.Fatalf("ListSessions() after v5 downgrade error = %v", err)
+	}
+	if len(rebuilt) != 1 || !reflect.DeepEqual(rebuilt[0].MessageHourCounts, wantHours) {
+		t.Fatalf("rebuilt summaries = %#v, want hours %#v", rebuilt, wantHours)
+	}
+	if gotVersion := readSessionIndexDocument(t, system, scope).SchemaVersion; gotVersion != sessionIndexSchemaVersion {
+		t.Fatalf("rebuilt schemaVersion = %d, want %d", gotVersion, sessionIndexSchemaVersion)
+	}
+}
