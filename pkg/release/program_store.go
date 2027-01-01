@@ -12,7 +12,10 @@ import (
 	"eucli-box/pkg/types"
 )
 
-const currentProgramSchemaVersion = 1
+const (
+	legacyCurrentProgramSchemaVersion = 1
+	currentProgramSchemaVersion       = 2
+)
 
 // currentProgramRecord 只记录当前启用版本和已核对的发布身份，不记录用户配置和密钥。
 type currentProgramRecord struct {
@@ -122,6 +125,9 @@ func (s ProgramStore) Activate(ctx context.Context, prepared PreparedProgram, pr
 	if err != nil {
 		return fmt.Errorf("待启用版本不可用：%w", err)
 	}
+	if filepath.Clean(directory) != filepath.Clean(s.versionDirectory(prepared.Version)) {
+		return fmt.Errorf("待启用版本目录不在当前程序根目录下")
+	}
 	if previousVersion != "" {
 		current, err := s.Current()
 		if err == nil {
@@ -137,7 +143,7 @@ func (s ProgramStore) Activate(ctx context.Context, prepared PreparedProgram, pr
 		Artifact:         s.identity,
 		Version:          prepared.Version,
 		Platform:         types.ReleasePlatformWindowsX64,
-		ProgramDirectory: directory,
+		ProgramDirectory: RelativeVersionDirectory(prepared.Version),
 		Status:           "active",
 	}
 	if err := writeJSONAtomic(s.currentFile(), record); err != nil {
@@ -163,7 +169,7 @@ func (s ProgramStore) Restore(ctx context.Context, version string) error {
 		Artifact:         s.identity,
 		Version:          version,
 		Platform:         types.ReleasePlatformWindowsX64,
-		ProgramDirectory: directory,
+		ProgramDirectory: RelativeVersionDirectory(version),
 		Status:           "active",
 	}
 	if err := writeJSONAtomic(s.currentFile(), record); err != nil {
@@ -179,39 +185,74 @@ func (s ProgramStore) Restore(ctx context.Context, version string) error {
 //
 // 读取只认激活记录这一份事实：核对记录字段、版本目录存在性与身份资料。
 // 负载文件的内容完整性由版本落地时刻一次性核对（PrepareVersion 对照发行清单、
-// Activate 启用前复核）；读取路径不复算全量摘要，也不读取负载文件内容。
+// Activate 启用前复核）；读取路径不复算全量摘要，也不读取负载文件内容，且保持纯只读无副作用。
 func (s ProgramStore) Current() (CurrentProgram, error) {
-	var record currentProgramRecord
-	if err := readJSONAtomic(s.currentFile(), &record); err != nil {
-		return CurrentProgram{}, err
-	}
-	if record.SchemaVersion != currentProgramSchemaVersion {
-		return CurrentProgram{}, fmt.Errorf("当前版本记录 schemaVersion 无效")
-	}
-	if record.Artifact != s.identity {
-		return CurrentProgram{}, fmt.Errorf("当前版本记录身份与程序根目录不一致")
-	}
-	if err := ValidateVersion(record.Version); err != nil {
-		return CurrentProgram{}, fmt.Errorf("当前版本记录版本无效")
-	}
-	if record.Platform != types.ReleasePlatformWindowsX64 {
-		return CurrentProgram{}, fmt.Errorf("当前版本记录平台无效")
-	}
-	if strings.TrimSpace(record.Status) != "active" {
-		return CurrentProgram{}, fmt.Errorf("当前版本记录状态无效")
-	}
-	directory, err := filepath.Abs(record.ProgramDirectory)
+	record, directory, _, err := s.loadCurrentRecord()
 	if err != nil {
-		return CurrentProgram{}, fmt.Errorf("当前版本程序目录无效：%w", err)
-	}
-	expected := s.versionDirectory(record.Version)
-	if filepath.Clean(directory) != filepath.Clean(expected) {
-		return CurrentProgram{}, fmt.Errorf("当前版本程序目录与版本记录不一致")
-	}
-	if err := verifyVersionDirectoryIdentity(directory, s.identity); err != nil {
 		return CurrentProgram{}, err
 	}
 	return CurrentProgram{Version: record.Version, ProgramDirectory: directory}, nil
+}
+
+// MigrateCurrentRecord 将旧版写死绝对路径（schemaVersion 1）的 current.json 原子升级为
+// 基于当前程序目录的相对定位格式（schemaVersion 2）；已是最新格式或文件不存在时返回 (false, nil)，
+// 记录损坏或版本目录不可核对时原样保留现场并返回错误。
+func (s ProgramStore) MigrateCurrentRecord() (bool, error) {
+	record, _, needsMigration, err := s.loadCurrentRecord()
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !needsMigration {
+		return false, nil
+	}
+	upgraded := currentProgramRecord{
+		SchemaVersion:    currentProgramSchemaVersion,
+		Artifact:         s.identity,
+		Version:          record.Version,
+		Platform:         record.Platform,
+		ProgramDirectory: RelativeVersionDirectory(record.Version),
+		Status:           "active",
+	}
+	if err := writeJSONAtomic(s.currentFile(), upgraded); err != nil {
+		return false, fmt.Errorf("迁移当前版本记录失败：%w", err)
+	}
+	if _, err := s.Current(); err != nil {
+		return false, fmt.Errorf("迁移后核对当前版本记录失败：%w", err)
+	}
+	return true, nil
+}
+
+func (s ProgramStore) loadCurrentRecord() (currentProgramRecord, string, bool, error) {
+	var record currentProgramRecord
+	if err := readJSONAtomic(s.currentFile(), &record); err != nil {
+		return currentProgramRecord{}, "", false, err
+	}
+	if record.SchemaVersion != currentProgramSchemaVersion && record.SchemaVersion != legacyCurrentProgramSchemaVersion {
+		return currentProgramRecord{}, "", false, fmt.Errorf("当前版本记录 schemaVersion 无效")
+	}
+	if record.Artifact != s.identity {
+		return currentProgramRecord{}, "", false, fmt.Errorf("当前版本记录身份与程序根目录不一致")
+	}
+	if err := ValidateVersion(record.Version); err != nil {
+		return currentProgramRecord{}, "", false, fmt.Errorf("当前版本记录版本无效")
+	}
+	if record.Platform != types.ReleasePlatformWindowsX64 {
+		return currentProgramRecord{}, "", false, fmt.Errorf("当前版本记录平台无效")
+	}
+	if strings.TrimSpace(record.Status) != "active" {
+		return currentProgramRecord{}, "", false, fmt.Errorf("当前版本记录状态无效")
+	}
+	directory, needsMigration, err := resolveCurrentProgramDirectory(s.root, s.identity, record)
+	if err != nil {
+		return currentProgramRecord{}, "", false, err
+	}
+	if err := verifyVersionDirectoryIdentity(directory, s.identity); err != nil {
+		return currentProgramRecord{}, "", false, err
+	}
+	return record, directory, needsMigration, nil
 }
 
 func (s ProgramStore) currentFile() string {

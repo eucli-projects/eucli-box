@@ -300,9 +300,10 @@ func (s *system) runToolOperationAsync(ctx context.Context, toolID string, actio
 	identity := types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: toolID}
 
 	s.sweepStaleToolWorkDirs(toolID)
-	workDir := filepath.Join(s.toolProgramRoot(toolID), "work", operationID)
+	relWorkDir := release.RelativeOperationWorkDirectory(operationID)
+	workDir := filepath.Join(s.toolProgramRoot(toolID), filepath.FromSlash(relWorkDir))
 	defer func() { _ = os.RemoveAll(workDir) }()
-	record, err := release.NewOperationRecord(operationID, identity, action, targetVersion, workDir)
+	record, err := release.NewOperationRecord(operationID, identity, action, targetVersion, relWorkDir)
 	if err != nil {
 		return
 	}
@@ -355,7 +356,11 @@ func (s *system) runToolOperationAsync(ctx context.Context, toolID string, actio
 // advanceToolOperation 推进一次工具操作的落地阶段（准备 → 探测 → 切换 → 刷新）。
 // 商店安装/更新与本地导入两条来路都汇集到这里；调用方负责租约释放与工作目录清理。
 func (s *system) advanceToolOperation(ctx context.Context, toolID string, identity types.ReleaseArtifactIdentity, record release.OperationRecord, setPhase func(string), currentVersion string, validated release.ValidatedPackage) {
-	workDir := record.WorkDirectory
+	workDir, err := release.ResolveOperationWorkDirectory(s.toolProgramRoot(toolID), record)
+	if err != nil {
+		s.finishOperation(toolID, record, types.ArtifactPhasePrepare, types.ArtifactErrorPathInvalid, err.Error())
+		return
+	}
 
 	setPhase(types.ArtifactPhasePrepare)
 	store, err := s.toolProgramStore(toolID)
@@ -597,7 +602,7 @@ func (s *system) recoverPendingOperation(ctx context.Context, toolID string) err
 		return err
 	}
 	if release.OperationPhaseIsPreSwitch(record.Phase) {
-		_ = os.RemoveAll(record.WorkDirectory)
+		s.removeOperationWorkDir(toolID, record)
 		_ = os.Remove(operationFile)
 		return nil
 	}
@@ -623,11 +628,17 @@ func (s *system) recoverPendingOperation(ctx context.Context, toolID string) err
 				return toolStorageFailed("恢复上一版失败", restoreErr)
 			}
 		}
-		_ = os.RemoveAll(record.WorkDirectory)
+		s.removeOperationWorkDir(toolID, record)
 		_ = os.Remove(operationFile)
 		return nil
 	}
 	return nil
+}
+
+func (s *system) removeOperationWorkDir(toolID string, record release.OperationRecord) {
+	if workDir, err := release.ResolveOperationWorkDirectory(s.toolProgramRoot(toolID), record); err == nil {
+		_ = os.RemoveAll(workDir)
+	}
 }
 
 // buildInstallState 组合当前版本事实、操作记录和适用状态。
